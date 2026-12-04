@@ -65,11 +65,16 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    if (
-        settings.APP_ENV.lower() == "production"
-        and "dev-only" in settings.JWT_SECRET_KEY
-    ):
-        raise RuntimeError(
-            "JWT_SECRET_KEY must be explicitly configured in production environments."
-        )
+    if settings.APP_ENV.lower() == "production":
+        if (
+            "dev-only" in settings.JWT_SECRET_KEY
+            or len(settings.JWT_SECRET_KEY.strip()) < 32
+        ):
+            raise RuntimeError(
+                "JWT_SECRET_KEY must be at least 32 characters and non-default in production."
+            )
+        if "*" in settings.CORS_ORIGINS:
+            raise RuntimeError(
+                "Wildcard CORS origins are disallowed when credentials are enabled in production."
+            )
     return settings

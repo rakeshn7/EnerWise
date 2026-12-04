@@ -485,6 +485,7 @@ def seed_database(db: Session) -> None:
             thermal_resistance=2.9,
             thermal_capacitance=20.0,
             base_load_kw=220.0,
+            is_shared_demo=True,
             created_by=demo_user.id,
         )
         hotel = Building(
@@ -504,6 +505,7 @@ def seed_database(db: Session) -> None:
             thermal_resistance=2.6,
             thermal_capacitance=16.5,
             base_load_kw=95.0,
+            is_shared_demo=True,
             created_by=demo_user.id,
         )
         db.add_all([airport, hotel])
@@ -516,3 +518,14 @@ def seed_database(db: Session) -> None:
         populate_initial_building_history(db, hotel, hotel_settings, hours=72, seed=108)
         db.commit()
         logger.info("Seeded default Airport and Hotel buildings with 72h simulated telemetry.")
+    else:
+        changed = False
+        for b in existing_buildings:
+            if b.created_by == demo_user.id and not b.is_shared_demo and (
+                "Skyline International Airport" in b.name
+                or "Grand Meridian Commercial Hotel" in b.name
+            ):
+                b.is_shared_demo = True
+                changed = True
+        if changed:
+            db.commit()

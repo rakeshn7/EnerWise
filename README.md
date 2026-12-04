@@ -100,17 +100,19 @@ When `ENABLE_DEMO_SEED=true`, startup automatically seeds a demo facility manage
 ## Running Automated Tests, RL Training & Builds
 
 ```powershell
-# Backend tests (28 unit + full-workflow integration tests)
+# Backend tests (37 unit, integration, and security regression tests)
 cd d:\EnerWise\backend
 .\.venv\Scripts\pytest.exe -v
+.\.venv\Scripts\pip-audit.exe
 
 # Optional CLI SAC RL training for Building 1
 .\.venv\Scripts\python.exe ..\scripts\train_rl.py --building-id 1 --timesteps 3000 --seed 42
 
-# Frontend tests & production build
+# Frontend tests, vulnerability audit & production build
 cd d:\EnerWise\frontend
 npm test
+npm audit
 npm run build
 ```
 
-See [docs/architecture.md](docs/architecture.md) and [docs/rl_and_simulation.md](docs/rl_and_simulation.md) for detailed control loop diagrams, RL observation/action/reward specifications, thermal dynamics, and counterfactual verification formulas.
+See [docs/architecture.md](docs/architecture.md), [docs/rl_and_simulation.md](docs/rl_and_simulation.md), and [docs/security_and_deployment.md](docs/security_and_deployment.md) for control loop diagrams, RL specifications, counterfactual verification formulas, and security hardening controls.

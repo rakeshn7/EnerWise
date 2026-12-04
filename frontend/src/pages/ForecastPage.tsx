@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -31,6 +32,7 @@ export function ForecastPage() {
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadForecastData = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -63,6 +65,7 @@ export function ForecastPage() {
     try {
       const generated = await api.generateForecast(selectedBuilding.id, horizon);
       setForecast(generated);
+      toast.success('Demand forecast updated', `Generated ${horizon}h predicted energy demand curve.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to generate demand forecast.');
     } finally {
@@ -192,6 +195,7 @@ export function ForecastPage() {
                   <Tooltip />
                   <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
                   <Area
+                    isAnimationActive={false}
                     type="monotone"
                     dataKey="rangeKw"
                     name="Expected Interval (kW)"
@@ -200,6 +204,7 @@ export function ForecastPage() {
                     fillOpacity={0.14}
                   />
                   <Line
+                    isAnimationActive={false}
                     type="monotone"
                     dataKey="historicalKw"
                     name="Measured Load (kW)"
@@ -209,6 +214,7 @@ export function ForecastPage() {
                     connectNulls={false}
                   />
                   <Line
+                    isAnimationActive={false}
                     type="monotone"
                     dataKey="predictedKw"
                     name="Predicted Energy Demand (kW)"

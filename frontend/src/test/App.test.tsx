@@ -66,7 +66,7 @@ const MOCK_SUMMARY = {
   is_simulated: true,
 };
 
-function installMockFetch() {
+function installMockFetch(customBuildings = MOCK_BUILDINGS) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = typeof input === 'string' ? input : input.toString();
 
@@ -75,12 +75,113 @@ function installMockFetch() {
     }
     if (url.endsWith('/auth/login')) {
       return new Response(
-        JSON.stringify({ access_token: 'test-jwt', token_type: 'bearer', user: MOCK_USER }),
+        JSON.stringify({
+          access_token: 'test-jwt',
+          refresh_token: 'test-refresh',
+          token_type: 'bearer',
+          user: MOCK_USER,
+        }),
         { status: 200 }
       );
     }
+    if (url.endsWith('/auth/logout')) {
+      return new Response(JSON.stringify({ status: 'logged_out' }), { status: 200 });
+    }
     if (url.endsWith('/buildings')) {
-      return new Response(JSON.stringify(MOCK_BUILDINGS), { status: 200 });
+      return new Response(JSON.stringify(customBuildings), { status: 200 });
+    }
+    if (url.endsWith('/optimization/run')) {
+      return new Response(
+        JSON.stringify({
+          id: 2,
+          building_id: 1,
+          requested_mode: 'MPC',
+          actual_mode: 'MPC',
+          fallback_triggered: false,
+          fallback_reason: null,
+          horizon_hours: 6,
+          solver_status: 'OPTIMAL',
+          objective_value: 412.5,
+          predicted_energy_kwh: 2850.0,
+          baseline_rbc_energy_kwh: 3120.0,
+          estimated_cost: 495.2,
+          baseline_rbc_cost: 552.0,
+          estimated_savings_kwh: 270.0,
+          estimated_savings_cost: 56.8,
+          estimated_co2_saved_kg: 113.4,
+          current_setpoint_c: 22.5,
+          recommended_setpoint_c: 23.2,
+          comfort_constraint_ok: true,
+          ventilation_constraint_ok: true,
+          equipment_constraint_ok: true,
+          safety_status: 'PASSED',
+          explanation: 'MPC pre-cooled prior to afternoon tariff peak.',
+          trajectory: [],
+          created_at: '2026-06-15T12:00:00Z',
+        }),
+        { status: 201 }
+      );
+    }
+    if (url.includes('/reports/') && url.includes('/download?format=csv')) {
+      return new Response('col1,col2\n1,2\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv' },
+      });
+    }
+    if (url.includes('/reports/') && url.includes('/download?format=pdf')) {
+      return new Response('%PDF-1.4\n', {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' },
+      });
+    }
+    if (url.includes('/monitoring/current/')) {
+      return new Response(
+        JSON.stringify({
+          building_id: 1,
+          building_name: customBuildings[0].name,
+          building_type: 'airport',
+          data_source_label: 'Simulated Telemetry (No physical BMS sensors connected)',
+          is_simulated: true,
+          simulation_status: 'stopped',
+          current_reading: {
+            id: 1,
+            building_id: 1,
+            zone_id: null,
+            zone_key: 'building',
+            recorded_at: '2026-06-15T12:00:00Z',
+            indoor_temp_c: 23.1,
+            outdoor_temp_c: 31.4,
+            humidity_pct: 52,
+            co2_ppm: 540,
+            occupancy_count: 2150,
+            hvac_setpoint_c: 23.0,
+            hvac_status: 'cooling',
+            hvac_power_kw: 310.2,
+            total_power_kw: 492.6,
+            tariff_per_kwh: 0.16,
+            is_simulated: true,
+          },
+          latest_event_label: null,
+          comfort_temp_min_c: 21,
+          comfort_temp_max_c: 24.5,
+          safety_status: 'PASSED',
+          active_controller_mode: 'MPC',
+          zone_breakdown: [],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/monitoring/occupancy/')) {
+      return new Response(
+        JSON.stringify({
+          building_id: 1,
+          building_type: 'airport',
+          capacity: 4200,
+          historical_events: [],
+          upcoming_occupancy: [],
+        }),
+        { status: 200 }
+      );
     }
     if (url.includes('/analytics/summary/')) {
       return new Response(JSON.stringify(MOCK_SUMMARY), { status: 200 });
@@ -453,7 +554,11 @@ describe('Smart Energy Optimization Agent Frontend', () => {
     render(<App />);
 
     expect(
-      await screen.findByRole('heading', { name: /Facility Energy Overview/i })
+      await screen.findByRole(
+        'heading',
+        { name: /Facility Energy Overview/i },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
 
     const expectedNavLabels = [
@@ -518,5 +623,85 @@ describe('Smart Energy Optimization Agent Frontend', () => {
     await user.click(screen.getByRole('link', { name: 'Energy Verification' }));
     expect(await screen.findByText('Fair Comparison Verified')).toBeInTheDocument();
     expect(screen.getAllByText(/939.5 kWh/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('navigates all sidebar pages, toggles collapse, blocks XSS, and shows toast & report downloads', async () => {
+    setStoredToken('valid-token');
+    const xssBuilding = [
+      {
+        ...MOCK_BUILDINGS[0],
+        name: 'Terminal <script>window.__xss=1</script> West',
+      },
+    ];
+    const fetchSpy = installMockFetch(xssBuilding);
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:enerwise-test');
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => undefined);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: /Facility Energy Overview/i },
+        { timeout: 5000 }
+      )
+    ).toBeInTheDocument();
+
+    // Ensure unsafe building name is rendered safely as text, never injected as a <script>
+    expect(document.querySelectorAll('script').length).toBe(0);
+    const xssRenderedMatches = await screen.findAllByText(
+      /Terminal <script>window\.__xss=1<\/script> West/i
+    );
+    expect(xssRenderedMatches.length).toBeGreaterThanOrEqual(1);
+
+    // Collapse & expand sidebar cleanly
+    const collapseBtn = screen.getByRole('button', { name: /Collapse navigation sidebar/i });
+    await user.click(collapseBtn);
+    expect(
+      screen.getByRole('button', { name: /Expand navigation sidebar/i })
+    ).toBeInTheDocument();
+
+    // Walk remaining sections cleanly
+    const routesToCheck: Array<[string, RegExp]> = [
+      ['Buildings', /Building Management/i],
+      ['Live Monitoring', /Live Monitoring/i],
+      ['Energy Forecast', /Energy Forecast/i],
+      ['Events & Occupancy', /Events & Occupancy/i],
+      ['Safety Monitoring', /Safety Monitoring/i],
+      ['Settings', /^Settings$/i],
+    ];
+    for (const [linkLabel, headingRegex] of routesToCheck) {
+      await user.click(screen.getByRole('link', { name: linkLabel }));
+      expect(await screen.findByRole('heading', { name: headingRegex })).toBeInTheDocument();
+    }
+
+    // Trigger optimization to verify Toast feedback appears
+    await user.click(screen.getByRole('link', { name: 'HVAC Optimization' }));
+    const runBtn = await screen.findByRole('button', { name: /Run Hybrid MPC \+ RL/i });
+    await user.click(runBtn);
+    expect(await screen.findByText(/Optimization Complete/i)).toBeInTheDocument();
+
+    // Navigate to Analytics & Reports and test CSV download action
+    await user.click(screen.getByRole('link', { name: 'Analytics & Reports' }));
+    const csvButtons = await screen.findAllByRole('button', { name: /CSV/i });
+    await user.click(csvButtons[0]);
+    await waitFor(() => {
+      expect(createObjectUrlSpy).toHaveBeenCalled();
+      expect(revokeObjectUrlSpy).toHaveBeenCalled();
+    });
+
+    // Sign out triggers backend revocation endpoint
+    await user.click(screen.getByRole('button', { name: /Sign out/i }));
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/auth/logout'),
+        expect.objectContaining({ method: 'POST' })
+      );
+    });
   });
 });

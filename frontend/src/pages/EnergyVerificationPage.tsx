@@ -11,6 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -39,6 +40,7 @@ export function EnergyVerificationPage() {
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadVerification = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -74,6 +76,10 @@ export function EnergyVerificationPage() {
       );
       setActiveRun(res);
       setRuns((prev) => [res, ...prev]);
+      toast.success(
+        'Verification twin completed',
+        `${controller} vs RBC: ${res.energy_savings_kwh.toFixed(1)} kWh savings verified.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification twin failed.');
     } finally {
@@ -274,6 +280,7 @@ export function EnergyVerificationPage() {
                     <Tooltip />
                     <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
                     <Line
+                      isAnimationActive={false}
                       type="monotone"
                       dataKey="rbcKw"
                       name="RBC Baseline (kW)"
@@ -283,6 +290,7 @@ export function EnergyVerificationPage() {
                       dot={false}
                     />
                     <Line
+                      isAnimationActive={false}
                       type="monotone"
                       dataKey="aiKw"
                       name={`AI (${activeRun.reporting_controller}) (kW)`}
@@ -316,6 +324,7 @@ export function EnergyVerificationPage() {
                     <Tooltip />
                     <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
                     <Line
+                      isAnimationActive={false}
                       type="monotone"
                       dataKey="rbcTemp"
                       name="RBC Indoor Temp (°C)"
@@ -325,6 +334,7 @@ export function EnergyVerificationPage() {
                       dot={false}
                     />
                     <Line
+                      isAnimationActive={false}
                       type="monotone"
                       dataKey="aiTemp"
                       name="AI Indoor Temp (°C)"
@@ -441,8 +451,8 @@ export function EnergyVerificationPage() {
                     <YAxis tick={{ fontSize: 11, fill: '#667085' }} />
                     <Tooltip />
                     <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
-                    <Bar dataKey="RBC" name="RBC Baseline" fill="#667085" radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="AI" name="AI Controller" fill="#315E91" radius={[3, 3, 0, 0]} />
+                    <Bar isAnimationActive={false} dataKey="RBC" name="RBC Baseline" fill="#667085" radius={[3, 3, 0, 0]} />
+                    <Bar isAnimationActive={false} dataKey="AI" name="AI Controller" fill="#315E91" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

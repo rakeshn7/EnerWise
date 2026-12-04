@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -52,6 +53,7 @@ export function EventsOccupancyPage() {
   const [loading, setLoading] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadData = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -109,6 +111,7 @@ export function EventsOccupancyPage() {
       });
       setShowAdd(false);
       setTitle('');
+      toast.success('Event scheduled', 'Occupancy forecast and event timeline updated.');
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create event.');
@@ -121,6 +124,10 @@ export function EventsOccupancyPage() {
       await api.updateEvent(ev.id, {
         delay_minutes: Math.max(0, ev.delay_minutes + deltaMinutes),
       });
+      toast.info(
+        'Delay updated',
+        `${ev.title} shifted to +${Math.max(0, ev.delay_minutes + deltaMinutes)}m delay.`
+      );
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update flight delay.');
@@ -131,6 +138,7 @@ export function EventsOccupancyPage() {
     setError(null);
     try {
       await api.deleteEvent(id);
+      toast.info('Event deleted', 'Scheduled event removed from occupancy forecast.');
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete event.');
@@ -148,6 +156,10 @@ export function EventsOccupancyPage() {
         preMode
       );
       setPlans(created.length > 0 ? created : await api.getPreconditioningHistory(selectedBuilding.id));
+      toast.success(
+        'Pre-conditioning updated',
+        `${created.length} safety-checked recommendation(s) generated.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to generate pre-conditioning plan.');
     } finally {
@@ -436,6 +448,7 @@ export function EventsOccupancyPage() {
               <Tooltip />
               <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
               <Area
+                isAnimationActive={false}
                 type="monotone"
                 dataKey="observed"
                 name="Observed Occupancy"
@@ -445,6 +458,7 @@ export function EventsOccupancyPage() {
                 connectNulls={false}
               />
               <Area
+                isAnimationActive={false}
                 type="monotone"
                 dataKey="upcoming"
                 name="Upcoming Occupancy (Event-Aware)"

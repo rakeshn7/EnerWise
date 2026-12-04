@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -45,6 +46,7 @@ export function BuildingsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const toast = useToast();
 
   const openCreateForm = () => {
     setEditingId(null);
@@ -89,9 +91,11 @@ export function BuildingsPage() {
     try {
       if (editingId !== null) {
         await api.updateBuilding(editingId, form);
+        toast.success('Building updated', `${form.name} configuration saved.`);
       } else {
         const created = await api.createBuilding(form);
         setSelectedBuildingId(created.id);
+        toast.success('Building created', `${created.name} added to workspace.`);
       }
       await refreshBuildings();
       setShowForm(false);
@@ -107,6 +111,7 @@ export function BuildingsPage() {
     try {
       await api.deleteBuilding(id);
       setConfirmDeleteId(null);
+      toast.info('Building removed', 'The selected facility and its telemetry were removed.');
       await refreshBuildings();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete building.');
@@ -122,7 +127,7 @@ export function BuildingsPage() {
           <button
             type="button"
             onClick={openCreateForm}
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent-primary px-3.5 py-2 text-xs font-medium text-white hover:bg-[#264C76]"
+            className="ew-btn-press inline-flex items-center gap-1.5 rounded-md bg-accent-primary px-3.5 py-2 text-xs font-medium text-white hover:bg-[#264C76]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add building</span>

@@ -2,17 +2,18 @@ import json
 from datetime import datetime
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
 from app.controllers.hybrid import HybridControlService
 from app.controllers.rbc import RuleBasedController
+from app.core.rate_limit import expensive_op_limiter
 from app.core.security import ensure_utc, utc_now
 from app.database.session import get_db
 from app.models.advanced import ControlApprovalRequest, SafetyValidationLog
@@ -52,10 +53,18 @@ def _parse_trajectory(raw_json: str) -> List[OptimizationTrajectoryStep]:
 )
 def run_optimization(
     payload: OptimizationRunRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if not expensive_op_limiter.allow(f"optimization:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Optimization rate limit exceeded. Please wait briefly before retrying.",
+        )
     settings = get_building_settings_or_create(db, building)
 
     latest = db.scalar(
@@ -409,11 +418,14 @@ def run_optimization(
 )
 def get_optimization_history(
     building_id: int,
+    request: Request,
     limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    get_building_or_404(db, building_id)
+    authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
 
     runs = db.scalars(
         select(OptimizationRun)

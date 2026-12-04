@@ -15,6 +15,7 @@ from app.models.operations import (
     SimulationSession,
     SystemAlert,
 )
+from app.models.security import RevokedToken, SecurityAuditLog
 from app.models.telemetry import OccupancyRecord, SensorReading, WeatherRecord
 from app.models.user import User
 
@@ -40,4 +41,6 @@ __all__ = [
     "VerificationRun",
     "ControlApprovalRequest",
     "PerformanceReport",
+    "RevokedToken",
+    "SecurityAuditLog",
 ]

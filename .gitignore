@@ -26,3 +26,10 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local database files
+backend/enerwise.db*
+
+# TypeScript build cache
+frontend/*.tsbuildinfo
+

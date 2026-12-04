@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from sqlalchemy import text
 
 from app.api.routes import (
+    admin,
     alerts,
     analytics,
     approvals,
@@ -43,6 +44,7 @@ api_router.include_router(verification.router)
 api_router.include_router(approvals.router)
 api_router.include_router(reports.router)
 api_router.include_router(integrations.router)
+api_router.include_router(admin.router)
 
 
 @api_router.get("/health", tags=["System"])

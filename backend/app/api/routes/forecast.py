@@ -2,15 +2,16 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
+from app.core.rate_limit import expensive_op_limiter
 from app.core.security import ensure_utc, utc_now
 from app.database.session import get_db
 from app.forecasting.forecaster import EnergyDemandForecaster, compute_forecast_metrics
@@ -62,10 +63,18 @@ def _readings_to_observations(
 )
 def generate_forecast(
     payload: ForecastGenerateRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if not expensive_op_limiter.allow(f"forecast:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Forecast generation rate limit exceeded. Please wait briefly before retrying.",
+        )
     settings = get_building_settings_or_create(db, building)
 
     readings = list(
@@ -157,11 +166,14 @@ def generate_forecast(
 )
 def get_latest_forecast(
     building_id: int,
+    request: Request,
     horizon_hours: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
 
     stmt = select(EnergyForecast).where(EnergyForecast.building_id == building.id)
     if horizon_hours is not None:

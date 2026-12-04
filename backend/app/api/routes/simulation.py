@@ -1,11 +1,12 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
+from app.core.rate_limit import expensive_op_limiter
 from app.core.security import utc_now
 from app.database.session import get_db
 from app.models.user import User
@@ -30,10 +31,18 @@ router = APIRouter(prefix="/simulation", tags=["Simulation"])
 )
 def start_simulation(
     payload: SimulationStartRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if not expensive_op_limiter.allow(f"simulation:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Simulation rate limit exceeded. Please wait briefly before retrying.",
+        )
     settings = get_building_settings_or_create(db, building)
     settings.simulation_speed = payload.speed_multiplier
 
@@ -63,10 +72,13 @@ def start_simulation(
 )
 def stop_simulation(
     payload: SimulationStopRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
     settings = get_building_settings_or_create(db, building)
     session = get_or_create_simulation_session(db, building, settings)
     session.status = "stopped"
@@ -83,10 +95,13 @@ def stop_simulation(
 )
 def get_simulation_status(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     settings = get_building_settings_or_create(db, building)
     session = get_or_create_simulation_session(db, building, settings)
     db.commit()

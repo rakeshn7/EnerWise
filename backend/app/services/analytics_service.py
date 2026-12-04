@@ -132,7 +132,7 @@ def build_analytics_series(
         stmt = stmt.where(EnergyConsumptionRecord.recorded_at >= ensure_utc(start_dt))
     if end_dt is not None:
         stmt = stmt.where(EnergyConsumptionRecord.recorded_at <= ensure_utc(end_dt))
-    if controller and controller.upper() in {"RBC", "MPC"}:
+    if controller and controller.upper() in {"RBC", "MPC", "RL", "HYBRID"}:
         stmt = stmt.where(EnergyConsumptionRecord.controller_mode == controller.upper())
 
     stmt = stmt.order_by(desc(EnergyConsumptionRecord.recorded_at)).limit(limit)

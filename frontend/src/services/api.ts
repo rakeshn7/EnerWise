@@ -33,6 +33,7 @@ const API_BASE_URL =
   (import.meta.env.DEV ? '/api' : 'http://127.0.0.1:8000/api');
 
 const TOKEN_STORAGE_KEY = 'enerwise_access_token';
+const REFRESH_TOKEN_STORAGE_KEY = 'enerwise_refresh_token';
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -43,6 +44,18 @@ export function setStoredToken(token: string | null): void {
     localStorage.setItem(TOKEN_STORAGE_KEY, token);
   } else {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export function getStoredRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+}
+
+export function setStoredRefreshToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
+  } else {
+    localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
   }
 }
 
@@ -105,6 +118,16 @@ export const api = {
       body: JSON.stringify({ email, full_name, password }),
     }),
   me: () => request<User>('/auth/me'),
+  refreshToken: (refreshToken: string) =>
+    request<AuthResponse>('/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    }),
+  logout: (refreshToken?: string | null) =>
+    request<void>('/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ refresh_token: refreshToken ?? null }),
+    }),
 
   // Buildings
   listBuildings: () => request<Building[]>('/buildings'),

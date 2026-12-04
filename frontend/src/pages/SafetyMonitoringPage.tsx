@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -36,6 +37,7 @@ export function SafetyMonitoringPage() {
   const [loading, setLoading] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadSafety = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -78,6 +80,11 @@ export function SafetyMonitoringPage() {
         proposed_ventilation_pct: testVent,
       });
       setTestResult(res);
+      if (res.decision === 'PERMITTED') {
+        toast.success('Safety Check Passed', res.reason);
+      } else {
+        toast.warning(`Safety Shield: ${res.decision}`, res.reason);
+      }
       await loadSafety();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Safety validation failed.');
@@ -89,6 +96,7 @@ export function SafetyMonitoringPage() {
   const handleResolve = async (alertId: number) => {
     try {
       await api.resolveAlert(alertId);
+      toast.success('Alert resolved', 'System alert marked as acknowledged.');
       await loadSafety();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to resolve alert.');

@@ -1,15 +1,16 @@
 import json
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
+from app.core.rate_limit import expensive_op_limiter
 from app.database.session import get_db
 from app.models.advanced import VerificationRun
 from app.models.user import User
@@ -69,10 +70,18 @@ def _to_response(run: VerificationRun) -> VerificationRunResponse:
 )
 def run_verification(
     payload: VerificationRunRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if not expensive_op_limiter.allow(f"verification:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Verification rate limit exceeded.",
+        )
     settings = get_building_settings_or_create(db, building)
     try:
         run = run_counterfactual_verification(
@@ -95,10 +104,13 @@ def run_verification(
 )
 def get_verification_history(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    get_building_or_404(db, building_id)
+    authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     rows = db.scalars(
         select(VerificationRun)
         .where(VerificationRun.building_id == building_id)
@@ -115,8 +127,9 @@ def get_verification_history(
 )
 def get_verification_run(
     run_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     run = db.get(VerificationRun, run_id)
     if run is None:
@@ -124,6 +137,9 @@ def get_verification_run(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Verification run {run_id} not found.",
         )
+    authorize_building_access(
+        db, run.building_id, current_user, require_write=False, request=request
+    )
     return _to_response(run)
 
 
@@ -134,9 +150,10 @@ def get_verification_run(
 )
 def compare_verification_run(
     run_id: int,
+    request: Request,
     against_run_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     run = db.get(VerificationRun, run_id)
     if run is None:
@@ -144,6 +161,9 @@ def compare_verification_run(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Verification run {run_id} not found.",
         )
+    authorize_building_access(
+        db, run.building_id, current_user, require_write=False, request=request
+    )
 
     if against_run_id is not None:
         other = db.get(VerificationRun, against_run_id)
@@ -152,6 +172,9 @@ def compare_verification_run(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Comparison run {against_run_id} not found.",
             )
+        authorize_building_access(
+            db, other.building_id, current_user, require_write=False, request=request
+        )
         comparable, note = validate_comparison_fairness(
             run.building_id,
             other.building_id,
@@ -164,7 +187,7 @@ def compare_verification_run(
         )
         if not comparable:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=note,
             )
 

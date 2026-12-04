@@ -36,6 +36,9 @@ class Building(Base):
     thermal_resistance: Mapped[float] = mapped_column(Float, default=2.8, nullable=False)
     thermal_capacitance: Mapped[float] = mapped_column(Float, default=18.0, nullable=False)
     base_load_kw: Mapped[float] = mapped_column(Float, default=180.0, nullable=False)
+    is_shared_demo: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
     created_by: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

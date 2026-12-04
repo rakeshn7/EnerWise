@@ -5,7 +5,13 @@ import React, {
   useEffect,
   useState,
 } from 'react';
-import { api, getStoredToken, setStoredToken } from '../services/api';
+import {
+  api,
+  getStoredRefreshToken,
+  getStoredToken,
+  setStoredRefreshToken,
+  setStoredToken,
+} from '../services/api';
 import type { User } from '../types/api';
 
 interface AuthContextValue {
@@ -38,6 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {
         if (!cancelled) {
           setStoredToken(null);
+          setStoredRefreshToken(null);
           setUser(null);
         }
       })
@@ -53,6 +60,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     const res = await api.login(email, password);
     setStoredToken(res.access_token);
+    if (res.refresh_token) {
+      setStoredRefreshToken(res.refresh_token);
+    }
     setUser(res.user);
   }, []);
 
@@ -60,13 +70,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (email: string, fullName: string, password: string) => {
       const res = await api.register(email, fullName, password);
       setStoredToken(res.access_token);
+      if (res.refresh_token) {
+        setStoredRefreshToken(res.refresh_token);
+      }
       setUser(res.user);
     },
     []
   );
 
   const logout = useCallback(() => {
+    const currentRefresh = getStoredRefreshToken();
+    const currentAccess = getStoredToken();
+    if (currentAccess) {
+      void api.logout(currentRefresh).catch(() => {
+        // Ignore network/token errors during local sign out
+      });
+    }
     setStoredToken(null);
+    setStoredRefreshToken(null);
     setUser(null);
   }, []);
 
