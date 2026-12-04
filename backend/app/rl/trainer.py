@@ -45,18 +45,38 @@ class _EpisodeRewardCallback(BaseCallback):  # type: ignore[misc]
         return True
 
 
+def _validate_safe_path(base_dir: Path, target_path: Path) -> Path:
+    resolved_base = base_dir.resolve()
+    resolved_target = target_path.resolve()
+    try:
+        resolved_target.relative_to(resolved_base)
+    except ValueError as exc:
+        raise ValueError("Resolved file path escapes the configured RL model directory.") from exc
+    return resolved_target
+
+
+def _validate_building_id(building_id: int) -> int:
+    if not isinstance(building_id, int) or isinstance(building_id, bool) or building_id <= 0:
+        raise ValueError("Invalid building_id for RL artifact path.")
+    return building_id
+
+
 def _resolve_model_dir(models_dir: Optional[Path] = None) -> Path:
     base = models_dir if models_dir is not None else Path(get_settings().RL_MODELS_DIR)
     base.mkdir(parents=True, exist_ok=True)
-    return base
+    return base.resolve()
 
 
 def get_model_path(building_id: int, models_dir: Optional[Path] = None) -> Path:
-    return _resolve_model_dir(models_dir) / f"sac_building_{building_id}.zip"
+    bid = _validate_building_id(building_id)
+    base = _resolve_model_dir(models_dir)
+    return _validate_safe_path(base, base / f"sac_building_{bid}.zip")
 
 
 def get_metadata_path(building_id: int, models_dir: Optional[Path] = None) -> Path:
-    return _resolve_model_dir(models_dir) / f"sac_building_{building_id}_meta.json"
+    bid = _validate_building_id(building_id)
+    base = _resolve_model_dir(models_dir)
+    return _validate_safe_path(base, base / f"sac_building_{bid}_meta.json")
 
 
 def get_rl_model_status(

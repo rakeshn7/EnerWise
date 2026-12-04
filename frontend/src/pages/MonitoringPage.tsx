@@ -271,6 +271,7 @@ export function MonitoringPage() {
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Line
+                  isAnimationActive={false}
                   yAxisId="temp"
                   type="monotone"
                   dataKey="indoorTemp"
@@ -280,6 +281,7 @@ export function MonitoringPage() {
                   dot={false}
                 />
                 <Line
+                  isAnimationActive={false}
                   yAxisId="temp"
                   type="monotone"
                   dataKey="setpoint"
@@ -290,6 +292,7 @@ export function MonitoringPage() {
                   dot={false}
                 />
                 <Line
+                  isAnimationActive={false}
                   yAxisId="kw"
                   type="monotone"
                   dataKey="powerKw"

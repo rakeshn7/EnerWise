@@ -1,11 +1,11 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
@@ -27,10 +27,13 @@ router = APIRouter(prefix="/safety", tags=["Safety Shield"])
 )
 def validate_action(
     payload: SafetyValidateRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
     settings = get_building_settings_or_create(db, building)
     latest = db.scalar(
         select(SensorReading)
@@ -88,11 +91,14 @@ def validate_action(
 )
 def get_safety_history(
     building_id: int,
+    request: Request,
     limit: int = Query(default=40, ge=1, le=200),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    get_building_or_404(db, building_id)
+    authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     rows = db.scalars(
         select(SafetyValidationLog)
         .where(SafetyValidationLog.building_id == building_id)
@@ -109,10 +115,13 @@ def get_safety_history(
 )
 def get_safety_status(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     settings = get_building_settings_or_create(db, building)
     logs = list(
         db.scalars(

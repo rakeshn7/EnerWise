@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -25,6 +26,7 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadSettings = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -82,6 +84,7 @@ export function SettingsPage() {
       });
       setSettings(updated);
       setSavedMsg('Settings saved and applied to building optimization & safety checks.');
+      toast.success('Settings updated', 'Comfort, tariff, and safety thresholds saved.');
       await refreshBuildings();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update settings.');

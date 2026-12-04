@@ -1,15 +1,16 @@
 import json
 from typing import List, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
+from app.core.rate_limit import expensive_op_limiter
 from app.database.session import get_db
 from app.models.advanced import PerformanceReport
 from app.models.user import User
@@ -41,10 +42,13 @@ def _to_response(r: PerformanceReport) -> PerformanceReportResponse:
 )
 def list_reports(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     settings = get_building_settings_or_create(db, building)
     rows = list(
         db.scalars(
@@ -71,10 +75,18 @@ def list_reports(
 def create_report(
     building_id: int,
     payload: ReportGenerateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=True, request=request
+    )
+    if not expensive_op_limiter.allow(f"report:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Report generation rate limit exceeded.",
+        )
     settings = get_building_settings_or_create(db, building)
     report, _ = generate_performance_report(
         db,
@@ -95,9 +107,10 @@ def create_report(
 )
 def download_report(
     report_id: int,
+    request: Request,
     format: Literal["csv", "pdf"] = Query(default="csv"),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     report = db.get(PerformanceReport, report_id)
     if report is None:
@@ -105,6 +118,9 @@ def download_report(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Report {report_id} not found.",
         )
+    authorize_building_access(
+        db, report.building_id, current_user, require_write=False, request=request
+    )
 
     if format == "pdf":
         summary = json.loads(report.summary_json or "{}")

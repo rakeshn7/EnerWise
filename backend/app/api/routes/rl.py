@@ -1,15 +1,16 @@
 import json
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
+from app.core.rate_limit import rl_job_guard, rl_train_limiter
 from app.core.security import ensure_utc, utc_now
 from app.database.session import get_db
 from app.models.advanced import RLTrainingRun
@@ -28,10 +29,24 @@ router = APIRouter(prefix="/rl", tags=["Reinforcement Learning"])
 )
 def train_rl(
     payload: RLTrainRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if not rl_train_limiter.allow(f"rl_train:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="RL training rate limit exceeded. Wait before starting another training run.",
+        )
+    job_key = f"rl:{building.id}"
+    if not rl_job_guard.acquire(job_key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Another RL training or evaluation job is already active for this building.",
+        )
     settings = get_building_settings_or_create(db, building)
 
     try:
@@ -41,11 +56,18 @@ def train_rl(
             total_timesteps=payload.total_timesteps,
             seed=payload.seed,
         )
-    except Exception as exc:
+    except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"RL training unavailable: {exc}",
+            detail=str(exc),
         )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="RL training failed due to an internal model execution error.",
+        )
+    finally:
+        rl_job_guard.release(job_key)
 
     run = RLTrainingRun(
         building_id=building.id,
@@ -90,11 +112,14 @@ def train_rl(
     summary="Check SAC reinforcement learning training status for a building",
 )
 def get_rl_status(
+    request: Request,
     building_id: int = Query(...),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    get_building_or_404(db, building_id)
+    authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     disk_status = get_rl_model_status(building_id)
     latest_run = db.scalar(
         select(RLTrainingRun)
@@ -126,11 +151,14 @@ def get_rl_status(
     summary="List RL training and evaluation runs for a building",
 )
 def get_rl_metrics(
+    request: Request,
     building_id: int = Query(...),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    get_building_or_404(db, building_id)
+    authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     runs = db.scalars(
         select(RLTrainingRun)
         .where(RLTrainingRun.building_id == building_id)
@@ -164,10 +192,24 @@ def get_rl_metrics(
 )
 def evaluate_rl(
     payload: RLEvaluateRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if not rl_train_limiter.allow(f"rl_eval:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="RL evaluation rate limit exceeded.",
+        )
+    job_key = f"rl:{building.id}"
+    if not rl_job_guard.acquire(job_key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Another RL training or evaluation job is already active for this building.",
+        )
     settings = get_building_settings_or_create(db, building)
     try:
         return evaluate_rl_policy(
@@ -175,3 +217,5 @@ def evaluate_rl(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    finally:
+        rl_job_guard.release(job_key)

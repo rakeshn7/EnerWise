@@ -1,10 +1,10 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_building_or_404, get_current_user
+from app.api.deps import authorize_building_access, get_current_user
 from app.database.session import get_db
 from app.models.advanced import BuildingEvent
 from app.models.user import User
@@ -29,10 +29,13 @@ router = APIRouter(prefix="/events", tags=["Events & Schedules"])
 )
 def list_building_events(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     events = ensure_default_events_seeded(db, building)
     rows = db.scalars(
         select(BuildingEvent)
@@ -51,10 +54,13 @@ def list_building_events(
 def add_building_event(
     building_id: int,
     payload: BuildingEventCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=True, request=request
+    )
     ev = create_building_event(db, building, payload.model_dump())
     return BuildingEventResponse.model_validate(ev)
 
@@ -67,8 +73,9 @@ def add_building_event(
 def edit_building_event(
     event_id: int,
     payload: BuildingEventUpdate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     ev = db.get(BuildingEvent, event_id)
     if ev is None:
@@ -76,6 +83,9 @@ def edit_building_event(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Event {event_id} not found.",
         )
+    authorize_building_access(
+        db, ev.building_id, current_user, require_write=True, request=request
+    )
     updated = update_building_event(db, ev, payload.model_dump(exclude_unset=True))
     return BuildingEventResponse.model_validate(updated)
 
@@ -87,8 +97,9 @@ def edit_building_event(
 )
 def delete_building_event(
     event_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     ev = db.get(BuildingEvent, event_id)
     if ev is None:
@@ -96,6 +107,9 @@ def delete_building_event(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Event {event_id} not found.",
         )
+    authorize_building_access(
+        db, ev.building_id, current_user, require_write=True, request=request
+    )
     db.delete(ev)
     db.commit()
     return None

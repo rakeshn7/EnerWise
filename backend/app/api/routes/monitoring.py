@@ -1,16 +1,15 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import desc, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
 from app.database.session import get_db
-from app.models.building import Building
 from app.models.operations import HVACControlAction
 from app.models.telemetry import OccupancyRecord, SensorReading
 from app.models.user import User
@@ -35,17 +34,18 @@ router = APIRouter(prefix="/monitoring", tags=["Monitoring"])
 )
 def get_current_monitoring(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = db.scalar(
-        select(Building)
-        .options(selectinload(Building.zones))
-        .where(Building.id == building_id)
+    building = authorize_building_access(
+        db,
+        building_id,
+        current_user,
+        require_write=False,
+        with_zones=True,
+        request=request,
     )
-    if building is None:
-        get_building_or_404(db, building_id)  # raises 404
-    assert building is not None
     settings = get_building_settings_or_create(db, building)
     session = get_or_create_simulation_session(db, building, settings)
 
@@ -110,11 +110,14 @@ def get_current_monitoring(
 )
 def get_monitoring_history(
     building_id: int,
+    request: Request,
     hours: int = Query(default=48, ge=1, le=720),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    get_building_or_404(db, building_id)
+    authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     rows = db.scalars(
         select(SensorReading)
         .where(SensorReading.building_id == building_id)
@@ -131,11 +134,14 @@ def get_monitoring_history(
 )
 def get_occupancy_and_events(
     building_id: int,
+    request: Request,
     hours: int = Query(default=24, ge=1, le=168),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     settings = get_building_settings_or_create(db, building)
 
     past = db.scalars(

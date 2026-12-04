@@ -1,4 +1,5 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { Suspense, useState } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
@@ -7,11 +8,14 @@ import {
   CheckSquare,
   LayoutDashboard,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   ShieldCheck,
   Sliders,
   TrendingUp,
 } from 'lucide-react';
+import { LoadingState } from '../components/UI';
 import { useAuth } from '../hooks/useAuth';
 import { useBuildingContext } from '../hooks/useBuildingContext';
 import { formatBuildingType } from '../utils/formatters';
@@ -33,38 +37,78 @@ export function AppLayout() {
   const { user, logout } = useAuth();
   const { buildings, selectedBuildingId, setSelectedBuildingId, selectedBuilding } =
     useBuildingContext();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const location = useLocation();
 
   return (
     <div className="min-h-screen bg-bg-secondary text-text-primary lg:flex">
       {/* Left Sidebar */}
-      <aside className="w-full shrink-0 border-b border-border-subtle bg-bg-main lg:w-64 lg:border-b-0 lg:border-r">
-        <div className="flex h-14 items-center border-b border-border-subtle px-5">
-          <div>
-            <span className="text-sm font-semibold tracking-tight text-text-primary">
-              EnerWise
-            </span>
-            <p className="text-[11px] text-text-secondary">
-              Smart Energy Optimization
-            </p>
-          </div>
+      <aside
+        className={`w-full shrink-0 border-b border-border-subtle bg-bg-main transition-[width] duration-200 lg:border-b-0 lg:border-r ${
+          sidebarCollapsed ? 'lg:w-[72px]' : 'lg:w-64'
+        }`}
+      >
+        <div className="flex h-14 items-center justify-between border-b border-border-subtle px-4">
+          {!sidebarCollapsed ? (
+            <div className="min-w-0">
+              <span className="text-sm font-semibold tracking-tight text-text-primary">
+                EnerWise
+              </span>
+              <p className="truncate text-[11px] text-text-secondary">
+                Smart Energy Optimization
+              </p>
+            </div>
+          ) : (
+            <span className="mx-auto text-sm font-semibold text-accent-primary">EW</span>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={sidebarCollapsed ? 'Expand navigation sidebar' : 'Collapse navigation sidebar'}
+            title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+            className="hidden rounded p-1.5 text-text-secondary hover:bg-bg-secondary hover:text-text-primary lg:inline-flex"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
         </div>
 
-        <nav className="flex gap-1 overflow-x-auto p-3 lg:flex-col lg:overflow-visible">
+        <nav
+          aria-label="Primary Navigation"
+          className="flex flex-wrap gap-1 p-2.5 lg:flex-col lg:p-3"
+        >
           {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
               end={end}
+              aria-label={label}
+              title={sidebarCollapsed ? label : undefined}
               className={({ isActive }) =>
-                `flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                `relative flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 ${
+                  sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
+                } ${
                   isActive
                     ? 'bg-[#EEF4FA] text-accent-primary'
                     : 'text-text-secondary hover:bg-bg-secondary hover:text-text-primary'
                 }`
               }
             >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{label}</span>
+              {({ isActive }) => (
+                <>
+                  {isActive ? (
+                    <span
+                      aria-hidden="true"
+                      className="hidden lg:block absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-accent-primary"
+                    />
+                  ) : null}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{label}</span>
+                </>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -84,7 +128,7 @@ export function AppLayout() {
               id="active-building-select"
               value={selectedBuildingId ?? ''}
               onChange={(e) => setSelectedBuildingId(Number(e.target.value))}
-              className="rounded-md border border-border-subtle bg-bg-main px-3 py-1.5 text-sm font-medium text-text-primary focus:border-accent-primary focus:outline-none"
+              className="w-full max-w-full rounded-md border border-border-subtle bg-bg-main px-3 py-1.5 text-sm font-medium text-text-primary focus:border-accent-primary focus:outline-none sm:w-auto"
             >
               {buildings.length === 0 ? (
                 <option value="">No buildings configured</option>
@@ -123,8 +167,12 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-7">
-          <Outlet />
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:py-7">
+          <div key={location.pathname} className="ew-page-enter">
+            <Suspense fallback={<LoadingState message="Loading view..." />}>
+              <Outlet />
+            </Suspense>
+          </div>
         </main>
       </div>
     </div>

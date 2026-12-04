@@ -1,15 +1,16 @@
 import json
 from typing import List
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
+from app.core.rate_limit import expensive_op_limiter
 from app.database.session import get_db
 from app.models.advanced import PreconditioningPlan
 from app.models.telemetry import SensorReading
@@ -51,10 +52,18 @@ def _to_plan_response(p: PreconditioningPlan) -> PreconditioningPlanResponse:
 )
 def analyze_preconditioning(
     payload: PreconditioningRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=False, request=request
+    )
+    if not expensive_op_limiter.allow(f"precond_preview:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Pre-conditioning preview rate limit exceeded.",
+        )
     settings = get_building_settings_or_create(db, building)
     ensure_default_events_seeded(db, building)
     latest = db.scalar(
@@ -90,10 +99,18 @@ def analyze_preconditioning(
 )
 def recommend_preconditioning(
     payload: PreconditioningRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, payload.building_id)
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if not expensive_op_limiter.allow(f"precond_recommend:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Pre-conditioning rate limit exceeded.",
+        )
     settings = get_building_settings_or_create(db, building)
     ensure_default_events_seeded(db, building)
     latest = db.scalar(
@@ -122,10 +139,13 @@ def recommend_preconditioning(
 )
 def get_preconditioning_history(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    get_building_or_404(db, building_id)
+    authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     rows = db.scalars(
         select(PreconditioningPlan)
         .where(PreconditioningPlan.building_id == building_id)

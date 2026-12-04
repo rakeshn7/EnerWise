@@ -38,7 +38,7 @@ export function SectionCard({
 }) {
   return (
     <section
-      className={`rounded-md border border-border-subtle bg-bg-main p-5 ${className}`}
+      className={`ew-card-enter rounded-md border border-border-subtle bg-bg-main p-5 transition-colors duration-150 ${className}`}
     >
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -169,8 +169,8 @@ export function SystemArchitectureDiagram({
   ];
 
   return (
-    <div className="overflow-x-auto py-1">
-      <div className="flex min-w-[760px] items-stretch justify-between gap-2">
+    <div className="py-1">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:items-stretch lg:justify-between">
         {steps.map((step, idx) => (
           <React.Fragment key={step.title}>
             <div className="flex-1 rounded-md border border-border-subtle bg-bg-secondary p-3">
@@ -185,7 +185,7 @@ export function SystemArchitectureDiagram({
               </p>
             </div>
             {idx < steps.length - 1 ? (
-              <div className="flex items-center justify-center text-text-secondary">
+              <div className="hidden items-center justify-center text-text-secondary lg:flex">
                 <ArrowRight className="h-4 w-4" />
               </div>
             ) : null}

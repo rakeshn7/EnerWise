@@ -13,4 +13,72 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  input,
+  select,
+  textarea {
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid #315e91;
+    outline-offset: 2px;
+  }
+}
+
+@keyframes ewFadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ewToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ew-page-enter {
+  animation: ewFadeInUp 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.ew-card-enter {
+  animation: ewFadeInUp 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.ew-toast-enter {
+  animation: ewToastIn 200ms ease-out both;
+}
+
+.ew-btn-press {
+  transition: background-color 150ms ease, border-color 150ms ease, transform 90ms ease, opacity 150ms ease;
+}
+
+.ew-btn-press:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

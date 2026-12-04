@@ -14,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -56,6 +57,7 @@ export function AnalyticsPage() {
   const [generatingReport, setGeneratingReport] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadAnalytics = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -109,6 +111,7 @@ export function AnalyticsPage() {
         verification_run_id: verRun?.id,
       });
       setReports((prev) => [rep, ...prev]);
+      toast.success('Report generated', `${rep.title} is ready for CSV or PDF download.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to generate report.');
     } finally {
@@ -128,6 +131,10 @@ export function AnalyticsPage() {
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
+      toast.success(
+        `${format.toUpperCase()} downloaded`,
+        `Saved enerwise_report_${reportId}.${format}.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to download ${format.toUpperCase()}.`);
     }
@@ -181,7 +188,7 @@ export function AnalyticsPage() {
             type="button"
             disabled={generatingReport}
             onClick={() => void handleGenerateReport()}
-            className="rounded-md bg-accent-primary px-3.5 py-2 text-xs font-medium text-white hover:bg-[#264C76] disabled:opacity-60"
+            className="ew-btn-press rounded-md bg-accent-primary px-3.5 py-2 text-xs font-medium text-white hover:bg-[#264C76] disabled:opacity-60"
           >
             {generatingReport ? 'Generating...' : 'Generate Performance Report'}
           </button>
@@ -332,8 +339,8 @@ export function AnalyticsPage() {
                 />
                 <Tooltip />
                 <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="rbcKwh" name="RBC Baseline (kWh)" stroke="#667085" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
-                <Line type="monotone" dataKey="energyKwh" name="Active Controller (kWh)" stroke="#315E91" strokeWidth={2} dot={false} />
+                <Line isAnimationActive={false} type="monotone" dataKey="rbcKwh" name="RBC Baseline (kWh)" stroke="#667085" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
+                <Line isAnimationActive={false} type="monotone" dataKey="energyKwh" name="Active Controller (kWh)" stroke="#315E91" strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -351,8 +358,8 @@ export function AnalyticsPage() {
                 <YAxis tick={{ fontSize: 11, fill: '#667085' }} label={{ value: 'Cost (USD)', angle: -90, position: 'insideLeft', fontSize: 11, fill: '#667085' }} />
                 <Tooltip />
                 <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="baseline_rbc_cost" name="RBC Cost ($)" fill="#667085" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="energy_cost" name="AI / Active Cost ($)" fill="#315E91" radius={[3, 3, 0, 0]} />
+                <Bar isAnimationActive={false} dataKey="baseline_rbc_cost" name="RBC Cost ($)" fill="#667085" radius={[3, 3, 0, 0]} />
+                <Bar isAnimationActive={false} dataKey="energy_cost" name="AI / Active Cost ($)" fill="#315E91" radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -381,7 +388,7 @@ export function AnalyticsPage() {
                   label={{ value: 'Power (kW)', angle: -90, position: 'insideLeft', fontSize: 11, fill: '#667085' }}
                 />
                 <Tooltip cursor={{ strokeDasharray: '3 3' }} />
-                <Scatter name="Hourly Telemetry" data={occVsPower} fill="#315E91" />
+                <Scatter isAnimationActive={false} name="Hourly Telemetry" data={occVsPower} fill="#315E91" />
               </ScatterChart>
             </ResponsiveContainer>
           </div>
@@ -406,8 +413,8 @@ export function AnalyticsPage() {
                 />
                 <Tooltip />
                 <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
-                <Line type="monotone" dataKey="rbcCo2Kg" name="RBC CO₂ (kg)" stroke="#667085" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
-                <Line type="monotone" dataKey="co2Kg" name="Active CO₂ (kg)" stroke="#32856A" strokeWidth={2} dot={false} />
+                <Line isAnimationActive={false} type="monotone" dataKey="rbcCo2Kg" name="RBC CO₂ (kg)" stroke="#667085" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
+                <Line isAnimationActive={false} type="monotone" dataKey="co2Kg" name="Active CO₂ (kg)" stroke="#32856A" strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -434,8 +441,8 @@ export function AnalyticsPage() {
                   />
                   <Tooltip />
                   <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
-                  <Line type="monotone" dataKey="rbcTemp" name="RBC Temp (°C)" stroke="#667085" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
-                  <Line type="monotone" dataKey="aiTemp" name="AI Temp (°C)" stroke="#315E91" strokeWidth={2} dot={false} />
+                  <Line isAnimationActive={false} type="monotone" dataKey="rbcTemp" name="RBC Temp (°C)" stroke="#667085" strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
+                  <Line isAnimationActive={false} type="monotone" dataKey="aiTemp" name="AI Temp (°C)" stroke="#315E91" strokeWidth={2} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -474,8 +481,8 @@ export function AnalyticsPage() {
                   />
                   <Tooltip />
                   <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
-                  <Line type="monotone" dataKey="predictedKw" name="Predicted Demand (kW)" stroke="#315E91" strokeWidth={2} dot={{ r: 2 }} />
-                  <Line type="monotone" dataKey="actualKw" name="Observed Actual (kW)" stroke="#202B3C" strokeWidth={2} dot={false} connectNulls={false} />
+                  <Line isAnimationActive={false} type="monotone" dataKey="predictedKw" name="Predicted Demand (kW)" stroke="#315E91" strokeWidth={2} dot={{ r: 2 }} />
+                  <Line isAnimationActive={false} type="monotone" dataKey="actualKw" name="Observed Actual (kW)" stroke="#202B3C" strokeWidth={2} dot={false} connectNulls={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>

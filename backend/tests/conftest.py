@@ -6,8 +6,16 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.rate_limit import reset_all_rate_limiters
 from app.database.base import Base
 import app.models  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    reset_all_rate_limiters()
+    yield
+    reset_all_rate_limiters()
 
 
 @pytest.fixture()

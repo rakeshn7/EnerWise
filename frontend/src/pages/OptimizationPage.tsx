@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useToast } from '../components/Toast';
 import {
   EmptyState,
   ErrorBanner,
@@ -53,6 +54,7 @@ export function OptimizationPage() {
   const [running, setRunning] = useState(false);
   const [training, setTraining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadOptimization = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -101,6 +103,17 @@ export function OptimizationPage() {
       ]);
       setHistory(hist);
       setApprovals(appList);
+      if (run.fallback_triggered) {
+        toast.warning(
+          `${chosenMode} Safety Fallback`,
+          run.fallback_reason || 'Controller fell back safely to Rule-Based Control.'
+        );
+      } else {
+        toast.success(
+          `${run.actual_mode} Optimization Complete`,
+          `Recommended setpoint ${run.recommended_setpoint_c.toFixed(1)} °C (${run.safety_status}).`
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Optimization failed.');
     } finally {
@@ -116,6 +129,10 @@ export function OptimizationPage() {
     try {
       const status = await api.trainRL(selectedBuilding.id, timesteps, seed);
       setRlStatus(status);
+      toast.success(
+        'SAC Policy Trained',
+        `Saved policy (${timesteps} steps) for ${selectedBuilding.name}.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'RL training failed.');
     } finally {
@@ -148,6 +165,7 @@ export function OptimizationPage() {
     try {
       if (action === 'reject') {
         await api.rejectRequest(id, 'Rejected by facility operator.');
+        toast.info('Action rejected', 'HVAC recommendation rejected.');
       } else if (action === 'override') {
         const val = Number(overrideInput[id]);
         if (Number.isNaN(val)) {
@@ -155,8 +173,10 @@ export function OptimizationPage() {
           return;
         }
         await api.approveRequest(id, val, 'Operator safety-bounded manual override.');
+        toast.success('Override validated & applied', `Applied safety-bounded ${val.toFixed(1)} °C.`);
       } else {
         await api.approveRequest(id, undefined, 'Approved by facility operator.');
+        toast.success('Recommendation approved', 'Recommended HVAC control action applied.');
       }
       await loadOptimization();
     } catch (err) {
@@ -422,6 +442,7 @@ export function OptimizationPage() {
                         <Tooltip />
                         <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
                         <Line
+                          isAnimationActive={false}
                           type="monotone"
                           dataKey="rbcPowerKw"
                           name="Rule-Based (RBC) Power (kW)"
@@ -431,6 +452,7 @@ export function OptimizationPage() {
                           dot={false}
                         />
                         <Line
+                          isAnimationActive={false}
                           type="monotone"
                           dataKey="mpcPowerKw"
                           name="AI Controller Power (kW)"
@@ -467,6 +489,7 @@ export function OptimizationPage() {
                         <Tooltip />
                         <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
                         <Line
+                          isAnimationActive={false}
                           type="monotone"
                           dataKey="rbcTemp"
                           name="RBC Temp (°C)"
@@ -476,6 +499,7 @@ export function OptimizationPage() {
                           dot={false}
                         />
                         <Line
+                          isAnimationActive={false}
                           type="monotone"
                           dataKey="mpcTemp"
                           name="AI Temp (°C)"
@@ -484,6 +508,7 @@ export function OptimizationPage() {
                           dot={{ r: 2 }}
                         />
                         <Line
+                          isAnimationActive={false}
                           type="monotone"
                           dataKey="mpcSetpoint"
                           name="Recommended Setpoint (°C)"
@@ -687,6 +712,7 @@ export function OptimizationPage() {
                       />
                       <Tooltip />
                       <Line
+                        isAnimationActive={false}
                         type="monotone"
                         dataKey="reward"
                         name="Episode Reward"

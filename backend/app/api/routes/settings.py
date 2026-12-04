@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
-    get_building_or_404,
+    authorize_building_access,
     get_building_settings_or_create,
     get_current_user,
 )
@@ -20,10 +20,13 @@ router = APIRouter(prefix="/settings", tags=["Settings"])
 )
 def get_settings_for_building(
     building_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=False, request=request
+    )
     settings = get_building_settings_or_create(db, building)
     db.commit()
     db.refresh(settings)
@@ -38,10 +41,13 @@ def get_settings_for_building(
 def update_settings_for_building(
     building_id: int,
     payload: BuildingSettingsUpdate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    building = get_building_or_404(db, building_id)
+    building = authorize_building_access(
+        db, building_id, current_user, require_write=True, request=request
+    )
     settings = get_building_settings_or_create(db, building)
     updates = payload.model_dump(exclude_unset=True)
 
@@ -49,7 +55,7 @@ def update_settings_for_building(
     new_t_max = updates.get("temp_max_c", settings.temp_max_c)
     if new_t_min >= new_t_max:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="temp_min_c must be less than temp_max_c.",
         )
 
@@ -57,7 +63,7 @@ def update_settings_for_building(
     new_h_max = updates.get("humidity_max_pct", settings.humidity_max_pct)
     if new_h_min >= new_h_max:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="humidity_min_pct must be less than humidity_max_pct.",
         )
 
@@ -65,7 +71,7 @@ def update_settings_for_building(
     new_sp_max = updates.get("hvac_max_setpoint_c", settings.hvac_max_setpoint_c)
     if new_sp_min >= new_sp_max:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="hvac_min_setpoint_c must be less than hvac_max_setpoint_c.",
         )
 

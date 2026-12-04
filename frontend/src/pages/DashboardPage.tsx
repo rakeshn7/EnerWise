@@ -44,7 +44,7 @@ export function DashboardPage() {
   const [forecast, setForecast] = useState<ForecastBatch | null>(null);
   const [optHistory, setOptHistory] = useState<OptimizationHistory | null>(null);
   const [alerts, setAlerts] = useState<SystemAlert[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
@@ -274,6 +274,7 @@ export function DashboardPage() {
                 <Tooltip />
                 <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
                 <Line
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="actualKw"
                   name="Actual Power (kW)"
@@ -283,6 +284,7 @@ export function DashboardPage() {
                   connectNulls={false}
                 />
                 <Line
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="rbcBaselineKw"
                   name="RBC Baseline (kW)"
@@ -293,6 +295,7 @@ export function DashboardPage() {
                   connectNulls={false}
                 />
                 <Line
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="predictedKw"
                   name="Predicted Demand (kW)"
@@ -333,6 +336,7 @@ export function DashboardPage() {
                 <Tooltip />
                 <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 11 }} />
                 <Line
+                  isAnimationActive={false}
                   yAxisId="temp"
                   type="monotone"
                   dataKey="indoorTemp"
@@ -342,6 +346,7 @@ export function DashboardPage() {
                   dot={false}
                 />
                 <Line
+                  isAnimationActive={false}
                   yAxisId="temp"
                   type="monotone"
                   dataKey="outdoorTemp"
@@ -352,6 +357,7 @@ export function DashboardPage() {
                   dot={false}
                 />
                 <Line
+                  isAnimationActive={false}
                   yAxisId="hum"
                   type="monotone"
                   dataKey="humidity"
@@ -383,6 +389,7 @@ export function DashboardPage() {
                 />
                 <Tooltip />
                 <Line
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="occupancy"
                   name="Occupancy (People)"
@@ -420,6 +427,7 @@ export function DashboardPage() {
                 <Tooltip />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Line
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="cost"
                   name="Active Cost ($)"
@@ -428,6 +436,7 @@ export function DashboardPage() {
                   dot={false}
                 />
                 <Line
+                  isAnimationActive={false}
                   type="monotone"
                   dataKey="rbcCost"
                   name="RBC Baseline Cost ($)"
