@@ -1,0 +1,113 @@
+{
+  "building_id": 1,
+  "algorithm": "SAC",
+  "seed": 42,
+  "total_timesteps": 500,
+  "mean_reward": -9.015,
+  "std_reward": 0.007,
+  "eval_mean_energy_kwh": 5776.63,
+  "eval_comfort_violations": 0,
+  "reward_history": [
+    {
+      "episode": 1,
+      "timestep": 24,
+      "reward": -16.316
+    },
+    {
+      "episode": 2,
+      "timestep": 48,
+      "reward": -21.047
+    },
+    {
+      "episode": 3,
+      "timestep": 72,
+      "reward": -17.948
+    },
+    {
+      "episode": 4,
+      "timestep": 96,
+      "reward": -14.886
+    },
+    {
+      "episode": 5,
+      "timestep": 120,
+      "reward": -19.794
+    },
+    {
+      "episode": 6,
+      "timestep": 144,
+      "reward": -17.489
+    },
+    {
+      "episode": 7,
+      "timestep": 168,
+      "reward": -20.757
+    },
+    {
+      "episode": 8,
+      "timestep": 192,
+      "reward": -16.828
+    },
+    {
+      "episode": 9,
+      "timestep": 216,
+      "reward": -19.588
+    },
+    {
+      "episode": 10,
+      "timestep": 240,
+      "reward": -16.268
+    },
+    {
+      "episode": 11,
+      "timestep": 264,
+      "reward": -15.342
+    },
+    {
+      "episode": 12,
+      "timestep": 288,
+      "reward": -16.256
+    },
+    {
+      "episode": 13,
+      "timestep": 312,
+      "reward": -18.638
+    },
+    {
+      "episode": 14,
+      "timestep": 336,
+      "reward": -16.655
+    },
+    {
+      "episode": 15,
+      "timestep": 360,
+      "reward": -14.715
+    },
+    {
+      "episode": 16,
+      "timestep": 384,
+      "reward": -16.297
+    },
+    {
+      "episode": 17,
+      "timestep": 408,
+      "reward": -16.193
+    },
+    {
+      "episode": 18,
+      "timestep": 432,
+      "reward": -16.411
+    },
+    {
+      "episode": 19,
+      "timestep": 456,
+      "reward": -19.639
+    },
+    {
+      "episode": 20,
+      "timestep": 480,
+      "reward": -15.281
+    }
+  ],
+  "training_log": "SAC training completed for building=1 (airport)\nSeed=42, Total timesteps=500, Episodes=20\nEvaluation mean reward=-9.015 +/- 0.007\nEvaluation mean 24h energy=5776.63 kWh, comfort violations=0"
+}

@@ -1,0 +1,23 @@
+{
+  "building_type": "hotel",
+  "name": "Grand Meridian Commercial Hotel",
+  "capacity": 850,
+  "floor_area_sqm": 18500,
+  "comfort_temp_min_c": 21.0,
+  "comfort_temp_max_c": 24.0,
+  "min_ventilation_pct": 30.0,
+  "hvac_capacity_kw": 450.0,
+  "hvac_cop": 3.3,
+  "base_load_kw": 95.0,
+  "zones": [
+    "Guest Rooms Wing",
+    "Grand Atrium Lobby",
+    "All-Day Dining Restaurant",
+    "Executive Conference Center"
+  ],
+  "schedule_windows_utc": [
+    {"window": "07:00-10:30", "event": "Morning Breakfast & Checkout Window"},
+    {"window": "10:30-16:00", "event": "Midday Conference & Banquet Hall Occupancy"},
+    {"window": "14:30-20:30", "event": "Afternoon Guest Check-in & Dining Peak"}
+  ]
+}

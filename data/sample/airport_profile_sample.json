@@ -1,0 +1,23 @@
+{
+  "building_type": "airport",
+  "name": "Skyline International Airport — Terminal 1",
+  "capacity": 4200,
+  "floor_area_sqm": 48000,
+  "comfort_temp_min_c": 21.0,
+  "comfort_temp_max_c": 24.5,
+  "min_ventilation_pct": 35.0,
+  "hvac_capacity_kw": 950.0,
+  "hvac_cop": 3.5,
+  "base_load_kw": 220.0,
+  "zones": [
+    "Main Terminal Concourse",
+    "Security Screening Hall",
+    "Departure Gates A1-A18",
+    "Baggage Claim & Customs"
+  ],
+  "peak_flight_waves_utc": [
+    {"window": "06:00-09:30", "event": "Morning Departure & Arrival Wave"},
+    {"window": "12:00-14:30", "event": "Midday Hub Transfer Bank"},
+    {"window": "17:30-21:30", "event": "Evening Peak International Wave"}
+  ]
+}

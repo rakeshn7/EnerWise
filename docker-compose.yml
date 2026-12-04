@@ -1,0 +1,65 @@
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    container_name: enerwise-timescaledb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-enerwise}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-enerwise_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-enerwise}
+    ports:
+      - "5432:5432"
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-enerwise} -d ${POSTGRES_DB:-enerwise}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: enerwise-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: enerwise-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-enerwise}:${POSTGRES_PASSWORD:-enerwise_dev_password}@db:5432/${POSTGRES_DB:-enerwise}
+      REDIS_URL: redis://redis:6379/0
+      REDIS_ENABLED: "true"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-change-before-production-use-64-chars-minimum-secret}
+      ENABLE_DEMO_SEED: "true"
+      CORS_ORIGINS: http://localhost:5173,http://localhost:3000
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: enerwise-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000/api
+    ports:
+      - "5173:5173"
+
+volumes:
+  timescaledb_data:

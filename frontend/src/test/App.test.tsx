@@ -1,0 +1,522 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '../App';
+import { setStoredToken } from '../services/api';
+
+const MOCK_USER = {
+  id: 1,
+  email: 'facility.manager@enerwise.io',
+  full_name: 'Alex Mercer',
+  role: 'facility_manager',
+  is_active: true,
+  created_at: '2026-06-15T00:00:00Z',
+};
+
+const MOCK_BUILDINGS = [
+  {
+    id: 1,
+    name: 'Skyline International Airport — Terminal 1',
+    building_type: 'airport',
+    location: 'Bengaluru, IN',
+    capacity: 4200,
+    num_zones: 4,
+    floor_area_sqm: 48000,
+    operating_start_hour: 0,
+    operating_end_hour: 23,
+    comfort_temp_min_c: 21.0,
+    comfort_temp_max_c: 24.5,
+    min_ventilation_pct: 35,
+    hvac_capacity_kw: 950,
+    hvac_cop: 3.5,
+    thermal_resistance: 2.9,
+    thermal_capacitance: 20,
+    base_load_kw: 220,
+    created_by: 1,
+    created_at: '2026-06-15T00:00:00Z',
+    updated_at: '2026-06-15T00:00:00Z',
+    zones: [],
+  },
+];
+
+const MOCK_SUMMARY = {
+  building_id: 1,
+  building_name: 'Skyline International Airport — Terminal 1',
+  building_type: 'airport',
+  period_hours: 24,
+  total_energy_kwh: 11240.5,
+  baseline_rbc_energy_kwh: 12180.0,
+  energy_savings_kwh: 939.5,
+  energy_savings_pct: 7.71,
+  peak_demand_kw: 618.4,
+  average_power_kw: 468.3,
+  total_cost: 1940.25,
+  baseline_rbc_cost: 2145.1,
+  cost_savings: 204.85,
+  total_co2_kg: 4721.0,
+  baseline_rbc_co2_kg: 5115.6,
+  co2_savings_kg: 394.6,
+  grid_emission_factor: 0.42,
+  current_power_kw: 492.6,
+  predicted_next_hour_kw: 508.2,
+  current_occupancy: 2150,
+  active_controller_mode: 'MPC',
+  hvac_status: 'cooling',
+  safety_status: 'PASSED',
+  is_simulated: true,
+};
+
+function installMockFetch() {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input.toString();
+
+    if (url.endsWith('/auth/me')) {
+      return new Response(JSON.stringify(MOCK_USER), { status: 200 });
+    }
+    if (url.endsWith('/auth/login')) {
+      return new Response(
+        JSON.stringify({ access_token: 'test-jwt', token_type: 'bearer', user: MOCK_USER }),
+        { status: 200 }
+      );
+    }
+    if (url.endsWith('/buildings')) {
+      return new Response(JSON.stringify(MOCK_BUILDINGS), { status: 200 });
+    }
+    if (url.includes('/analytics/summary/')) {
+      return new Response(JSON.stringify(MOCK_SUMMARY), { status: 200 });
+    }
+    if (url.includes('/analytics/energy/')) {
+      return new Response(
+        JSON.stringify({
+          building_id: 1,
+          records_count: 1,
+          hourly_points: [
+            {
+              recorded_at: '2026-06-15T12:00:00Z',
+              power_kw: 492.6,
+              energy_kwh: 492.6,
+              hvac_power_kw: 310.2,
+              non_hvac_power_kw: 182.4,
+              baseline_rbc_energy_kwh: 528.0,
+              energy_cost: 78.8,
+              baseline_rbc_cost: 84.5,
+              co2_emissions_kg: 206.9,
+              baseline_rbc_co2_kg: 221.8,
+              tariff_per_kwh: 0.16,
+              controller_mode: 'MPC',
+            },
+          ],
+          daily_points: [],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/monitoring/history/')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 1,
+            building_id: 1,
+            zone_id: null,
+            zone_key: 'building',
+            recorded_at: '2026-06-15T12:00:00Z',
+            indoor_temp_c: 23.1,
+            outdoor_temp_c: 31.4,
+            humidity_pct: 52,
+            co2_ppm: 540,
+            occupancy_count: 2150,
+            hvac_setpoint_c: 23.0,
+            hvac_status: 'cooling',
+            hvac_power_kw: 310.2,
+            total_power_kw: 492.6,
+            tariff_per_kwh: 0.16,
+            is_simulated: true,
+          },
+        ]),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/forecast/')) {
+      return new Response(
+        JSON.stringify({
+          building_id: 1,
+          run_batch_id: 'b1',
+          horizon_hours: 12,
+          model_name: 'lightgbm_regressor',
+          generated_at: '2026-06-15T12:00:00Z',
+          mae_kw: 14.2,
+          rmse_kw: 18.6,
+          mape_pct: 3.1,
+          training_samples_used: 70,
+          points: [
+            {
+              id: 1,
+              target_timestamp: '2026-06-15T13:00:00Z',
+              predicted_kw: 508.2,
+              lower_bound_kw: 485.0,
+              upper_bound_kw: 531.4,
+              actual_kw: null,
+              predicted_outdoor_temp_c: 32.0,
+              predicted_occupancy: 2300,
+              tariff_per_kwh: 0.16,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/optimization/history/')) {
+      return new Response(
+        JSON.stringify({
+          building_id: 1,
+          runs: [
+            {
+              id: 1,
+              building_id: 1,
+              requested_mode: 'MPC',
+              actual_mode: 'MPC',
+              fallback_triggered: false,
+              fallback_reason: null,
+              horizon_hours: 6,
+              solver_status: 'OPTIMAL',
+              objective_value: 412.5,
+              predicted_energy_kwh: 2850.0,
+              baseline_rbc_energy_kwh: 3120.0,
+              estimated_cost: 495.2,
+              baseline_rbc_cost: 552.0,
+              estimated_savings_kwh: 270.0,
+              estimated_savings_cost: 56.8,
+              estimated_co2_saved_kg: 113.4,
+              current_setpoint_c: 22.5,
+              recommended_setpoint_c: 23.2,
+              comfort_constraint_ok: true,
+              ventilation_constraint_ok: true,
+              equipment_constraint_ok: true,
+              safety_status: 'PASSED',
+              explanation: 'MPC pre-cooled prior to afternoon tariff peak.',
+              trajectory: [],
+              created_at: '2026-06-15T12:00:00Z',
+            },
+          ],
+          control_actions: [
+            {
+              id: 1,
+              building_id: 1,
+              optimization_run_id: 1,
+              controller_type: 'MPC',
+              current_setpoint_c: 22.5,
+              recommended_setpoint_c: 23.2,
+              applied_setpoint_c: 23.2,
+              hvac_mode: 'cooling',
+              ventilation_pct: 48,
+              predicted_demand_kw: 475.0,
+              estimated_cost: 82.5,
+              comfort_constraint_ok: true,
+              ventilation_constraint_ok: true,
+              equipment_constraint_ok: true,
+              safety_status: 'PASSED',
+              reason: 'MPC pre-cooled prior to afternoon tariff peak.',
+              created_at: '2026-06-15T12:00:00Z',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/alerts/')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 1,
+            building_id: 1,
+            severity: 'info',
+            category: 'simulation',
+            title: 'Evening Flight Wave Pre-Cooling Scheduled',
+            message: 'All thermal comfort constraints satisfied.',
+            is_resolved: false,
+            resolved_at: null,
+            created_at: '2026-06-15T12:00:00Z',
+          },
+        ]),
+        { status: 200 }
+      );
+    }
+
+    if (url.includes('/settings/')) {
+      return new Response(
+        JSON.stringify({
+          id: 1,
+          building_id: 1,
+          temp_min_c: 21.0,
+          temp_max_c: 24.5,
+          humidity_min_pct: 35,
+          humidity_max_pct: 60,
+          ventilation_min_pct: 35,
+          hvac_min_setpoint_c: 18,
+          hvac_max_setpoint_c: 27,
+          hvac_max_power_kw: 950,
+          electricity_tariff_per_kwh: 0.16,
+          peak_tariff_per_kwh: 0.25,
+          off_peak_tariff_per_kwh: 0.11,
+          grid_emission_factor_kg_per_kwh: 0.42,
+          active_controller_mode: 'MPC',
+          mpc_horizon_hours: 6,
+          simulation_speed: 1.0,
+          notify_comfort_breach: true,
+          notify_high_demand: true,
+          notify_safety_fallback: true,
+          high_demand_threshold_kw: 850,
+          preconditioning_enabled: true,
+          preconditioning_mode: 'automatic',
+          require_human_approval: false,
+          max_setpoint_step_c: 2.5,
+          updated_at: '2026-06-15T12:00:00Z',
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/rl/status')) {
+      return new Response(
+        JSON.stringify({
+          building_id: 1,
+          dependencies_available: true,
+          is_trained: false,
+          algorithm: 'SAC',
+          latest_run_id: null,
+          status: 'not_trained',
+          model_path: null,
+          mean_reward: null,
+          std_reward: null,
+          eval_mean_energy_kwh: null,
+          eval_comfort_violations: null,
+          reward_history: [],
+          training_log: 'No trained SAC policy found.',
+          trained_at: null,
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/approvals')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 10,
+            building_id: 1,
+            source_type: 'PRECONDITIONING',
+            proposed_by_controller: 'PRECONDITIONING_ENGINE',
+            current_setpoint_c: 22.8,
+            proposed_setpoint_c: 21.6,
+            proposed_ventilation_pct: 40,
+            override_setpoint_c: null,
+            predicted_energy_impact_kwh: -42.5,
+            predicted_cost_impact: -10.5,
+            comfort_impact_notes: 'Within 21.0-24.5 C',
+            safety_decision: 'PERMITTED',
+            safety_reason: 'All limits satisfied',
+            explanation: 'Pre-cool concourse ahead of flight arrival surge.',
+            status: 'pending',
+            reviewer_email: null,
+            decision_notes: null,
+            reviewed_at: null,
+            created_at: '2026-06-15T12:00:00Z',
+          },
+        ]),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/verification/history/')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 5,
+            building_id: 1,
+            duration_hours: 24,
+            baseline_controller: 'RBC',
+            reporting_controller: 'HYBRID',
+            seed: 42,
+            start_time: '2026-06-15T00:00:00Z',
+            comparable: true,
+            comparability_notes: 'Fair counterfactual comparison verified.',
+            rbc_energy_kwh: 12180.0,
+            ai_energy_kwh: 11240.5,
+            energy_savings_kwh: 939.5,
+            energy_savings_pct: 7.71,
+            rbc_peak_kw: 680.0,
+            ai_peak_kw: 618.4,
+            peak_demand_reduction_kw: 61.6,
+            rbc_cost: 2145.1,
+            ai_cost: 1940.25,
+            cost_savings: 204.85,
+            rbc_co2_kg: 5115.6,
+            ai_co2_kg: 4721.0,
+            co2_reduction_kg: 394.6,
+            rbc_avg_temp_c: 22.9,
+            ai_avg_temp_c: 23.1,
+            rbc_comfort_violations: 0,
+            ai_comfort_violations: 0,
+            rbc_vent_violations: 0,
+            ai_vent_violations: 0,
+            rbc_cycling_score: 4.2,
+            ai_cycling_score: 3.1,
+            forecast_mae_kw: 14.2,
+            methodology_notes: 'IPMVP-Inspired Counterfactual Simulation Twin.',
+            hourly_comparison: [],
+            created_at: '2026-06-15T12:00:00Z',
+          },
+        ]),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/safety/status/')) {
+      return new Response(
+        JSON.stringify({
+          building_id: 1,
+          total_checks: 12,
+          permitted_count: 10,
+          corrected_count: 2,
+          rejected_or_fallback_count: 0,
+          latest_decision: 'PERMITTED',
+          latest_reason: 'All limits satisfied.',
+          configured_bounds: {
+            temp_min_c: 21,
+            temp_max_c: 24.5,
+            ventilation_min_pct: 35,
+            hvac_min_setpoint_c: 18,
+            hvac_max_setpoint_c: 27,
+            hvac_max_power_kw: 950,
+            max_setpoint_step_c: 2.5,
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/safety/history/')) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (url.includes('/reports/')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 1,
+            building_id: 1,
+            title: 'Airport Verification Report',
+            controller_filter: 'ALL',
+            verification_run_id: 5,
+            start_date: '2026-06-12T00:00:00Z',
+            end_date: '2026-06-15T00:00:00Z',
+            summary: {},
+            created_by_email: 'facility.manager@enerwise.io',
+            created_at: '2026-06-15T12:00:00Z',
+          },
+        ]),
+        { status: 200 }
+      );
+    }
+    if (url.includes('/events/') || url.includes('/preconditioning/history/')) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (url.includes('/integrations/status')) {
+      return new Response(JSON.stringify({ adapters: [], public_dataset_schemas: {} }), { status: 200 });
+    }
+
+    return new Response(JSON.stringify({}), { status: 200 });
+  });
+}
+
+describe('Smart Energy Optimization Agent Frontend', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+    window.history.pushState({}, '', '/');
+  });
+
+  it('redirects unauthenticated visitors to login and allows demo account fill', async () => {
+    installMockFetch();
+    render(<App />);
+
+    expect(
+      await screen.findByRole('heading', { name: /Smart Energy Optimization Agent/i })
+    ).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Use demo/i }));
+
+    expect(screen.getByLabelText(/Email Address/i)).toHaveValue(
+      'facility.manager@enerwise.io'
+    );
+  });
+
+  it('renders the enterprise dashboard, sidebar navigation, and backend metrics when authenticated', async () => {
+    setStoredToken('valid-token');
+    installMockFetch();
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole('heading', { name: /Facility Energy Overview/i })
+    ).toBeInTheDocument();
+
+    const expectedNavLabels = [
+      'Dashboard',
+      'Buildings',
+      'Live Monitoring',
+      'Energy Forecast',
+      'HVAC Optimization',
+      'Events & Occupancy',
+      'Safety Monitoring',
+      'Energy Verification',
+      'Analytics & Reports',
+      'Settings',
+    ];
+
+    for (const label of expectedNavLabels) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+
+    await waitFor(() => {
+      expect(screen.getByText('492.6')).toBeInTheDocument();
+      expect(screen.getByText('508.2')).toBeInTheDocument();
+      expect(screen.getByText('$1,940.25')).toBeInTheDocument();
+      expect(screen.getByText('4,721')).toBeInTheDocument();
+      expect(screen.getByText('2,150')).toBeInTheDocument();
+      expect(
+        screen.getByText(/MPC pre-cooled prior to afternoon tariff peak/i)
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('navigates to HVAC Optimization and displays recommended temperature and safety checks', async () => {
+    setStoredToken('valid-token');
+    installMockFetch();
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByRole('heading', { name: /Facility Energy Overview/i });
+
+    await user.click(screen.getByRole('link', { name: 'HVAC Optimization' }));
+    expect(
+      await screen.findByRole('heading', { name: 'HVAC Optimization' })
+    ).toBeInTheDocument();
+
+    const tempMatches = await screen.findAllByText('23.2 °C');
+    expect(tempMatches.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Comfort OK')).toBeInTheDocument();
+    expect(screen.getByText('Ventilation OK')).toBeInTheDocument();
+
+    // Switch to RL Training and Human Approval tabs
+    await user.click(screen.getByRole('button', { name: /Reinforcement Learning Training/i }));
+    expect(
+      await screen.findByRole('heading', {
+        name: /Soft Actor-Critic \(SAC\) Reinforcement Learning Pipeline/i,
+      })
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Human Approval Center/i }));
+    expect(await screen.findByText(/Pre-cool concourse ahead of flight arrival surge/i)).toBeInTheDocument();
+
+    // Navigate to Energy Verification Twin
+    await user.click(screen.getByRole('link', { name: 'Energy Verification' }));
+    expect(await screen.findByText('Fair Comparison Verified')).toBeInTheDocument();
+    expect(screen.getAllByText(/939.5 kWh/i).length).toBeGreaterThanOrEqual(1);
+  });
+});
