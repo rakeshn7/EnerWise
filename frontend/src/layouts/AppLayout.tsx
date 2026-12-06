@@ -8,9 +8,11 @@ import {
   CheckSquare,
   LayoutDashboard,
   LogOut,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  X,
   ShieldCheck,
   Sliders,
   TrendingUp,
@@ -38,6 +40,7 @@ export function AppLayout() {
   const { buildings, selectedBuildingId, setSelectedBuildingId, selectedBuilding } =
     useBuildingContext();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const location = useLocation();
 
   return (
@@ -63,6 +66,16 @@ export function AppLayout() {
           )}
           <button
             type="button"
+            onClick={() => setMobileNavOpen((open) => !open)}
+            aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileNavOpen}
+            className="ml-auto mr-1.5 inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-bg-secondary px-2.5 py-1.5 text-xs font-medium text-text-primary lg:hidden"
+          >
+            {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            <span>Menu</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
             aria-label={sidebarCollapsed ? 'Expand navigation sidebar' : 'Collapse navigation sidebar'}
             title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
@@ -77,14 +90,20 @@ export function AppLayout() {
         </div>
 
         <nav
+          id="primary-navigation"
           aria-label="Primary Navigation"
-          className="flex flex-wrap gap-1 p-2.5 lg:flex-col lg:p-3"
+          className={
+            mobileNavOpen
+              ? 'flex flex-col gap-1 border-t border-border-subtle p-2.5 lg:border-t-0 lg:p-3'
+              : 'max-lg:hidden flex flex-col gap-1 p-2.5 lg:p-3'
+          }
         >
           {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
               end={end}
+              onClick={() => setMobileNavOpen(false)}
               aria-label={label}
               title={sidebarCollapsed ? label : undefined}
               className={({ isActive }) =>

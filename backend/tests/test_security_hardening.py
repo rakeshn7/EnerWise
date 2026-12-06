@@ -1,9 +1,10 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import io
 from pathlib import Path
 import shutil
 
 from fastapi.testclient import TestClient
+import httpx
 import jwt
 import pytest
 from sqlalchemy import create_engine, select
@@ -631,4 +632,101 @@ def test_facility_manager_shared_demo_read_only_and_production_config_guard(sec_
     finally:
         get_settings.cache_clear()
 
+
+def test_weather_failure_fallback_cancelled_events_and_empty_datasets(sec_client, monkeypatch):
+    client, SessionLocal, _ = sec_client
+    tokens = _login(client, "facility.manager@enerwise.io", "EnerWiseDemo2026!")
+    headers = _auth_header(tokens["access_token"])
+
+    # 1. Missing/unreachable external Open-Meteo endpoint triggers deterministic fallback cleanly
+    class _FailingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, *args, **kwargs):
+            raise httpx.ConnectError("simulated network outage")
+
+    monkeypatch.setattr(httpx, "Client", _FailingClient)
+    weather_fallback = client.get("/api/integrations/weather/1", headers=headers)
+    assert weather_fallback.status_code == 200
+    w_data = weather_fallback.json()
+    assert w_data["is_fallback"] is True
+    assert len(w_data["points"]) == 12
+
+    # 2. Delayed/zero-occupant and cancelled (deleted) events do not crash preconditioning
+    scheduled = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+    created_ev = client.post(
+        "/api/events/1",
+        headers=headers,
+        json={
+            "event_category": "flight",
+            "title": "Flight EW-404 (Delayed / Low Load)",
+            "flight_number": "EW-404",
+            "direction": "arrival",
+            "terminal": "T1",
+            "delay_minutes": 90,
+            "scheduled_time": scheduled,
+            "expected_occupants": 0,
+        },
+    )
+    assert created_ev.status_code == 201
+    ev_id = created_ev.json()["id"]
+    assert client.post(
+        "/api/preconditioning/analyze",
+        headers=headers,
+        json={"building_id": 1, "lookahead_hours": 12, "mode": "automatic"},
+    ).status_code == 200
+    assert client.delete(f"/api/events/{ev_id}", headers=headers).status_code == 204
+    remaining_ids = [ev["id"] for ev in client.get("/api/events/1", headers=headers).json()]
+    assert ev_id not in remaining_ids
+
+    # 3. Empty datasets (fresh building with zero telemetry) return clean non-crashing responses & downloadable reports
+    with SessionLocal() as s:
+        empty_b = Building(
+            name="Empty Wing Check",
+            building_type="hotel",
+            location="Chennai, IN",
+            capacity=120,
+            num_zones=2,
+            floor_area_sqm=2500.0,
+            operating_start_hour=0,
+            operating_end_hour=23,
+            comfort_temp_min_c=21.0,
+            comfort_temp_max_c=24.0,
+            min_ventilation_pct=35.0,
+            hvac_capacity_kw=140.0,
+            hvac_cop=3.2,
+            thermal_resistance=2.4,
+            thermal_capacitance=12.0,
+            base_load_kw=35.0,
+            is_shared_demo=False,
+            created_by=1,
+        )
+        s.add(empty_b)
+        s.commit()
+        empty_id = empty_b.id
+
+    hist_empty = client.get(f"/api/monitoring/history/{empty_id}", headers=headers)
+    assert hist_empty.status_code == 200
+    assert hist_empty.json() == []
+    assert client.get(f"/api/safety/history/{empty_id}", headers=headers).json() == []
+    assert client.get(f"/api/safety/status/{empty_id}", headers=headers).json()["total_checks"] == 0
+    assert client.get(f"/api/approvals?building_id={empty_id}", headers=headers).json() == []
+
+    # Accessing monitoring & reports for a fresh zero-telemetry building initializes safely without crashing
+    mon_empty = client.get(f"/api/monitoring/current/{empty_id}", headers=headers)
+    assert mon_empty.status_code == 200
+    assert mon_empty.json()["current_reading"] is not None
+    assert mon_empty.json()["is_simulated"] is True
+    reports_empty = client.get(f"/api/reports/{empty_id}", headers=headers)
+    assert reports_empty.status_code == 200
+    report_items = reports_empty.json()
+    assert len(report_items) == 1
+    assert client.get(f"/api/reports/{report_items[0]['id']}/download?format=csv", headers=headers).status_code == 200
 

@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
-import { setStoredToken } from '../services/api';
+import { getStoredToken, setStoredRefreshToken, setStoredToken } from '../services/api';
 
 const MOCK_USER = {
   id: 1,
@@ -703,5 +703,57 @@ describe('Smart Energy Optimization Agent Frontend', () => {
         expect.objectContaining({ method: 'POST' })
       );
     });
+  });
+
+  it('toggles compact mobile navigation menu and auto-closes after selection', async () => {
+    setStoredToken('valid-token');
+    installMockFetch();
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByRole('heading', { name: /Facility Energy Overview/i });
+
+    const toggleOpen = screen.getByRole('button', { name: /Open navigation menu/i });
+    expect(toggleOpen).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(toggleOpen);
+    const toggleClose = screen.getByRole('button', { name: /Close navigation menu/i });
+    expect(toggleClose).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(screen.getByRole('link', { name: 'Buildings' }));
+    expect(await screen.findByRole('heading', { name: /Building Management/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Open navigation menu/i })
+    ).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('handles expired auth sessions by attempting refresh and returning cleanly to login on 401', async () => {
+    setStoredToken('expired-jwt');
+    setStoredRefreshToken('expired-refresh');
+
+    const baseFetch = installMockFetch();
+    const originalImpl = baseFetch.getMockImplementation();
+    baseFetch.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/optimization/run')) {
+        return new Response(JSON.stringify({ detail: 'Token expired' }), { status: 401 });
+      }
+      if (url.endsWith('/auth/refresh')) {
+        return new Response(JSON.stringify({ detail: 'Invalid refresh token' }), { status: 401 });
+      }
+      return originalImpl!(input, init);
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('heading', { name: /Facility Energy Overview/i });
+
+    await user.click(screen.getByRole('link', { name: 'HVAC Optimization' }));
+    const runBtn = await screen.findByRole('button', { name: /Run Hybrid MPC \+ RL/i });
+    await user.click(runBtn);
+
+    expect(await screen.findByText(/Session expired/i)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Sign in to workspace/i })).toBeInTheDocument();
+    expect(getStoredToken()).toBeNull();
   });
 });
