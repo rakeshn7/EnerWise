@@ -1,11 +1,12 @@
+from __future__ import annotations
+
+import importlib.util
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Sequence
+from datetime import datetime
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence
 
 import numpy as np
-import pandas as pd
-from sklearn.ensemble import HistGradientBoostingRegressor
 
 from app.core.logging import logger
 from app.core.security import ensure_utc
@@ -13,13 +14,10 @@ from app.models.building import Building, BuildingSettings
 from app.simulation.engine import ThermalRCBuildingSimulator, simulate_thermal_step
 from app.simulation.interface import SimulationObservation
 
-try:
-    from lightgbm import LGBMRegressor  # type: ignore
+if TYPE_CHECKING:
+    import pandas as pd
 
-    LIGHTGBM_AVAILABLE = True
-except Exception:
-    LGBMRegressor = None  # type: ignore
-    LIGHTGBM_AVAILABLE = False
+LIGHTGBM_AVAILABLE = importlib.util.find_spec("lightgbm") is not None
 
 
 @dataclass
@@ -101,7 +99,9 @@ class EnergyDemandForecaster:
 
     def _build_training_frame(
         self, history: Sequence[SimulationObservation]
-    ) -> pd.DataFrame:
+    ) -> "pd.DataFrame":
+        import pandas as pd
+
         sorted_hist = sorted(history, key=lambda x: ensure_utc(x.recorded_at))
         rows = []
         powers = [float(obs.total_power_kw) for obs in sorted_hist]
@@ -135,9 +135,11 @@ class EnergyDemandForecaster:
             )
         return pd.DataFrame(rows)
 
-    def _train_regressor(self, X: pd.DataFrame, y: pd.Series):
-        if LIGHTGBM_AVAILABLE and LGBMRegressor is not None:
+    def _train_regressor(self, X: "pd.DataFrame", y: "pd.Series"):
+        if LIGHTGBM_AVAILABLE:
             try:
+                from lightgbm import LGBMRegressor  # type: ignore
+
                 model = LGBMRegressor(
                     n_estimators=90,
                     learning_rate=0.06,
@@ -150,6 +152,8 @@ class EnergyDemandForecaster:
                 return model, "lightgbm_regressor"
             except Exception as exc:
                 logger.warning("LightGBM training failed (%s); falling back to sklearn.", exc)
+
+        from sklearn.ensemble import HistGradientBoostingRegressor
 
         model = HistGradientBoostingRegressor(
             max_iter=90, learning_rate=0.06, max_depth=5, random_state=42
@@ -219,6 +223,7 @@ class EnergyDemandForecaster:
             )
 
         df = self._build_training_frame(sorted_hist)
+        import pandas as pd
         eval_size = min(horizon_hours, max(6, len(df) // 5))
         train_df = df.iloc[:-eval_size]
         val_df = df.iloc[-eval_size:]

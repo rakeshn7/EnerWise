@@ -1,4 +1,3 @@
-import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -12,11 +11,23 @@ from app.api.deps import (
 )
 from app.core.rate_limit import expensive_op_limiter
 from app.database.session import get_db
-from app.models.advanced import VerificationRun
+from app.models.advanced import VerificationJob, VerificationRun
 from app.models.user import User
-from app.schemas.advanced import VerificationRunRequest, VerificationRunResponse
+from app.rl.trainer import load_rl_policy
+from app.schemas.advanced import (
+    VerificationJobResponse,
+    VerificationRunRequest,
+    VerificationRunResponse,
+)
+from app.services.verification_jobs import (
+    build_verification_job_payload,
+    find_active_duplicate_job,
+    reconcile_interrupted_job,
+    submit_verification_job,
+)
 from app.services.verification_service import (
     run_counterfactual_verification,
+    serialize_verification_run,
     validate_comparison_fairness,
 )
 
@@ -24,42 +35,7 @@ router = APIRouter(prefix="/verification", tags=["Counterfactual Verification"])
 
 
 def _to_response(run: VerificationRun) -> VerificationRunResponse:
-    return VerificationRunResponse(
-        id=run.id,
-        building_id=run.building_id,
-        duration_hours=run.duration_hours,
-        baseline_controller=run.baseline_controller,
-        reporting_controller=run.reporting_controller,
-        seed=run.seed,
-        start_time=run.start_time,
-        comparable=run.comparable,
-        comparability_notes=run.comparability_notes,
-        rbc_energy_kwh=run.rbc_energy_kwh,
-        ai_energy_kwh=run.ai_energy_kwh,
-        energy_savings_kwh=run.energy_savings_kwh,
-        energy_savings_pct=run.energy_savings_pct,
-        rbc_peak_kw=run.rbc_peak_kw,
-        ai_peak_kw=run.ai_peak_kw,
-        peak_demand_reduction_kw=run.peak_demand_reduction_kw,
-        rbc_cost=run.rbc_cost,
-        ai_cost=run.ai_cost,
-        cost_savings=run.cost_savings,
-        rbc_co2_kg=run.rbc_co2_kg,
-        ai_co2_kg=run.ai_co2_kg,
-        co2_reduction_kg=run.co2_reduction_kg,
-        rbc_avg_temp_c=run.rbc_avg_temp_c,
-        ai_avg_temp_c=run.ai_avg_temp_c,
-        rbc_comfort_violations=run.rbc_comfort_violations,
-        ai_comfort_violations=run.ai_comfort_violations,
-        rbc_vent_violations=run.rbc_vent_violations,
-        ai_vent_violations=run.ai_vent_violations,
-        rbc_cycling_score=run.rbc_cycling_score,
-        ai_cycling_score=run.ai_cycling_score,
-        forecast_mae_kw=run.forecast_mae_kw,
-        methodology_notes=run.methodology_notes,
-        hourly_comparison=json.loads(run.hourly_comparison_json or "[]"),
-        created_at=run.created_at,
-    )
+    return VerificationRunResponse(**serialize_verification_run(run))
 
 
 @router.post(
@@ -118,6 +94,88 @@ def get_verification_history(
         .limit(20)
     ).all()
     return [_to_response(r) for r in rows]
+
+
+@router.post(
+    "/jobs",
+    response_model=VerificationJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Submit or reuse a background counterfactual verification twin job",
+)
+def start_verification_job(
+    payload: VerificationRunRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    building = authorize_building_access(
+        db, payload.building_id, current_user, require_write=True, request=request
+    )
+    if payload.reporting_controller == "RL" and load_rl_policy(building.id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Reinforcement Learning policy is not trained for this building yet. "
+                "Train SAC before selecting standalone RL mode."
+            ),
+        )
+
+    existing = find_active_duplicate_job(
+        db,
+        building_id=building.id,
+        reporting_controller=payload.reporting_controller,
+        duration_hours=payload.duration_hours,
+        seed=payload.seed,
+    )
+    if existing is not None:
+        return VerificationJobResponse(
+            **build_verification_job_payload(db, existing, deduplicated=True)
+        )
+
+    if not expensive_op_limiter.allow(f"verification:{current_user.id}"):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Verification rate limit exceeded.",
+        )
+
+    get_building_settings_or_create(db, building)
+    job, deduplicated = submit_verification_job(
+        db,
+        building_id=building.id,
+        requested_by_user_id=current_user.id,
+        reporting_controller=payload.reporting_controller,
+        duration_hours=payload.duration_hours,
+        seed=payload.seed,
+    )
+    return VerificationJobResponse(
+        **build_verification_job_payload(db, job, deduplicated=deduplicated)
+    )
+
+
+@router.get(
+    "/jobs/{job_id}",
+    response_model=VerificationJobResponse,
+    summary="Poll background counterfactual verification job status and progress",
+)
+def get_verification_job(
+    job_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    job = db.get(VerificationJob, job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Verification job {job_id} not found.",
+        )
+    authorize_building_access(
+        db, job.building_id, current_user, require_write=False, request=request
+    )
+    if reconcile_interrupted_job(db, job):
+        db.commit()
+        db.refresh(job)
+    return VerificationJobResponse(**build_verification_job_payload(db, job))
 
 
 @router.get(

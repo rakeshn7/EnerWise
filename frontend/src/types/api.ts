@@ -513,6 +513,25 @@ export interface VerificationRun {
   created_at: string;
 }
 
+export interface VerificationJobStatus {
+  job_id: string;
+  building_id: number;
+  reporting_controller: string;
+  duration_hours: number;
+  seed: number;
+  status: 'queued' | 'running' | 'completed' | 'failed' | string;
+  progress_pct: number;
+  completed_steps: number;
+  total_steps: number;
+  deduplicated: boolean;
+  verification_run_id: number | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  result: VerificationRun | null;
+}
+
 export interface ControlApprovalRequest {
   id: number;
   building_id: number;

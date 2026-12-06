@@ -134,3 +134,116 @@ def test_mpc_falls_back_safely_to_rbc_on_solver_failure_and_labels_honestly():
     assert result.actual_mode == "MPC_FALLBACK_TO_RBC"
     assert result.fallback_reason is not None
     assert "fallback" in result.explanation.lower()
+
+
+def test_mpc_analytical_gradient_matches_finite_difference_solution():
+    import numpy as np
+    from scipy.optimize import minimize
+    from app.simulation.engine import simulate_thermal_step
+
+    building, settings = _sample_building_and_settings()
+    mpc = ModelPredictiveController(building, settings)
+    disturbances = [
+        DisturbanceForecast(
+            step_hour=i,
+            timestamp=f"2026-06-15T{10+i:02d}:00:00+00:00",
+            outdoor_temp_c=27.0 + 1.1 * i,
+            humidity_pct=50.0,
+            occupancy_count=2800 if i >= 2 else 600,
+            tariff_per_kwh=0.28 if i >= 3 else 0.10,
+            is_operating=True,
+        )
+        for i in range(6)
+    ]
+
+    analytical_res = mpc.optimize(
+        current_indoor_temp_c=23.2,
+        current_setpoint_c=22.5,
+        disturbances=disturbances,
+    )
+
+    # Reference brute-force numerical SciPy optimization calling simulate_thermal_step directly
+    vents = mpc._compute_ventilation_schedule(disturbances)
+    t_min, t_max = settings.temp_min_c, settings.temp_max_c
+    band_mid = 0.5 * (t_min + t_max)
+    sp_low = max(settings.hvac_min_setpoint_c, t_min - 0.5)
+    sp_high = min(settings.hvac_max_setpoint_c, t_max)
+
+    def ref_obj(u: np.ndarray) -> float:
+        temp, prev_sp, total = 23.2, 22.5, 0.0
+        for i, d in enumerate(disturbances):
+            sp_i = float(u[i])
+            next_t, hvac_kw, _, total_kw, _ = simulate_thermal_step(
+                indoor_temp_c=temp,
+                outdoor_temp_c=d.outdoor_temp_c,
+                setpoint_c=sp_i,
+                ventilation_pct=vents[i],
+                occupancy_count=d.occupancy_count,
+                building=building,
+                settings=settings,
+                is_operating=d.is_operating,
+                dt_hours=1.0,
+                round_outputs=False,
+            )
+            low_v = max(0.0, t_min - next_t)
+            high_v = max(0.0, next_t - t_max)
+            total += (
+                d.tariff_per_kwh * total_kw
+                + 0.045 * hvac_kw
+                + 120.0 * (low_v**2 + high_v**2)
+                + 0.8 * (next_t - band_mid) ** 2
+                + 1.5 * (sp_i - prev_sp) ** 2
+            )
+            temp, prev_sp = next_t, sp_i
+        return float(total)
+
+    x0 = np.full(6, min(sp_high, max(sp_low, band_mid + 0.4)), dtype=float)
+    ref_res = minimize(
+        ref_obj,
+        x0,
+        method="L-BFGS-B",
+        bounds=[(sp_low, sp_high)] * 6,
+        options={"maxiter": 150, "ftol": 1e-6, "eps": 1e-4},
+    )
+
+    assert analytical_res.objective_value <= ref_res.fun + 0.05
+    assert abs(analytical_res.recommended_setpoint_c - round(float(ref_res.x[0]), 2)) <= 0.05
+
+
+def test_mpc_fallback_without_rbc_baseline_populates_valid_metrics(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+
+    building, settings = _sample_building_and_settings()
+    mpc = ModelPredictiveController(building, settings)
+    disturbances = [
+        DisturbanceForecast(
+            step_hour=i,
+            timestamp=f"2026-06-15T{12+i:02d}:00:00+00:00",
+            outdoor_temp_c=31.0,
+            humidity_pct=50.0,
+            occupancy_count=1800,
+            tariff_per_kwh=0.22,
+            is_operating=True,
+        )
+        for i in range(4)
+    ]
+
+    def failing_minimize(*args, **kwargs):
+        return SimpleNamespace(x=np.array([np.nan] * 4), success=False, nit=0, message="Mock solver failure")
+
+    monkeypatch.setattr("app.optimization.mpc.minimize", failing_minimize)
+
+    res = mpc.optimize(
+        current_indoor_temp_c=23.5,
+        current_setpoint_c=22.5,
+        disturbances=disturbances,
+        include_rbc_baseline=False,
+    )
+
+    assert res.fallback_triggered is True
+    assert res.actual_mode == "MPC_FALLBACK_TO_RBC"
+    assert res.predicted_energy_kwh > 0.0
+    assert res.baseline_rbc_energy_kwh == res.predicted_energy_kwh
+    assert res.estimated_cost > 0.0
+    assert len(res.trajectory) == 4

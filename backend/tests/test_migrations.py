@@ -48,7 +48,7 @@ def test_sqlite_migration_upgrade_seed_check_and_downgrade_roundtrip(tmp_path: P
 
     cur = _run_alembic(["current"], db_url)
     assert cur.returncode == 0, cur.stderr
-    assert "06055df3f963 (head)" in cur.stdout
+    assert "1a3cf7a82c5d (head)" in cur.stdout
 
     chk = _run_alembic(["check"], db_url)
     assert chk.returncode == 0, f"{chk.stdout}\n{chk.stderr}"
@@ -93,7 +93,7 @@ def test_sqlite_migration_upgrade_seed_check_and_downgrade_roundtrip(tmp_path: P
     finally:
         engine.dispose()
 
-    for target in ("eeb63af90559", "796dced47fe7", "base"):
+    for target in ("06055df3f963", "eeb63af90559", "796dced47fe7", "base"):
         down = _run_alembic(["downgrade", target], db_url)
         assert down.returncode == 0, f"downgrade {target} failed:\n{down.stderr}"
 
@@ -127,6 +127,7 @@ def test_postgresql_neon_url_normalization_and_offline_ddl():
 
     assert "CREATE TABLE security_audit_logs" in sql
     assert "CREATE TABLE revoked_tokens" in sql
+    assert "CREATE TABLE verification_jobs" in sql
     assert "ALTER TABLE buildings ADD COLUMN is_shared_demo BOOLEAN DEFAULT false NOT NULL;" in sql
     assert "ALTER TABLE building_settings ADD COLUMN preconditioning_enabled BOOLEAN DEFAULT true NOT NULL;" in sql
     assert "ALTER TABLE building_settings ADD COLUMN require_human_approval BOOLEAN DEFAULT false NOT NULL;" in sql
@@ -136,13 +137,15 @@ def test_postgresql_neon_url_normalization_and_offline_ddl():
     assert "TIMESTAMP WITH TIME ZONE" in sql
     assert "REFERENCES users (id) ON DELETE CASCADE" in sql
 
-    down_sql = _run_alembic(["downgrade", "06055df3f963:base", "--sql"], neon_url)
+    down_sql = _run_alembic(["downgrade", "1a3cf7a82c5d:base", "--sql"], neon_url)
     assert down_sql.returncode == 0, down_sql.stderr
     dsql = down_sql.stdout
+    assert "DROP TABLE verification_jobs;" in dsql
     assert "ALTER TABLE buildings DROP COLUMN is_shared_demo;" in dsql
     assert "DROP TABLE revoked_tokens;" in dsql
     assert "DROP TABLE security_audit_logs;" in dsql
     assert "DROP TABLE users;" in dsql
+    assert dsql.index("DROP TABLE verification_jobs;") < dsql.index("DROP TABLE verification_runs;")
     assert dsql.index("DROP TABLE revoked_tokens;") < dsql.index("DROP TABLE users;")
 
 

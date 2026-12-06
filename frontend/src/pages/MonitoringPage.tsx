@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Square, StepForward } from 'lucide-react';
 import {
   CartesianGrid,
@@ -36,6 +36,7 @@ export function MonitoringPage() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tickInFlightRef = useRef(false);
 
   const loadMonitoring = useCallback(async () => {
     if (!selectedBuilding) return;
@@ -64,10 +65,15 @@ export function MonitoringPage() {
     if (!selectedBuilding || current?.simulation_status !== 'running') return;
     const intervalMs = Math.max(2000, Math.round(6000 / speed));
     const timer = window.setInterval(() => {
+      if (tickInFlightRef.current) return;
+      tickInFlightRef.current = true;
       void api
         .startSimulation(selectedBuilding.id, speed, 1)
         .then(() => loadMonitoring())
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          tickInFlightRef.current = false;
+        });
     }, intervalMs);
     return () => window.clearInterval(timer);
   }, [selectedBuilding, current?.simulation_status, speed, loadMonitoring]);

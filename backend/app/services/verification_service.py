@@ -1,6 +1,6 @@
 import json
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -92,6 +92,7 @@ def run_counterfactual_verification(
     duration_hours: int = 24,
     seed: int = 42,
     start_time: Optional[datetime] = None,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
 ) -> VerificationRun:
     """
     IPMVP-style Dual Simulation Twin:
@@ -146,10 +147,13 @@ def run_counterfactual_verification(
     rbc_cycling = 0.0
     ai_cycling = 0.0
     hourly_rows: List[Dict[str, Any]] = []
+    next_mpc_warm_u: Optional[List[float]] = None
+    observed_ai_controllers: set[str] = set()
+    total_steps = len(disturbances)
 
     for idx, d in enumerate(disturbances):
         ts = datetime.fromisoformat(d.timestamp)
-        remaining_dist = disturbances[idx : min(len(disturbances), idx + settings.mpc_horizon_hours)]
+        remaining_dist = disturbances[idx : min(total_steps, idx + settings.mpc_horizon_hours)]
 
         # Twin A: Rule-Based Control
         rbc_dec = hybrid_ctrl.decide_step(
@@ -179,6 +183,9 @@ def run_counterfactual_verification(
         rbc_temp = rbc_next_temp
 
         # Twin B: AI Controller (MPC / RL / HYBRID)
+        warm_u = None
+        if next_mpc_warm_u and len(next_mpc_warm_u) == len(remaining_dist):
+            warm_u = next_mpc_warm_u
         ai_dec = hybrid_ctrl.decide_step(
             requested_mode=reporting_controller,
             indoor_temp_c=ai_temp,
@@ -190,7 +197,16 @@ def run_counterfactual_verification(
             tariff_per_kwh=d.tariff_per_kwh,
             predicted_demand_kw=building.base_load_kw,
             disturbances=remaining_dist,
+            warm_start_u=warm_u,
+            include_mpc_details=False,
         )
+        observed_ai_controllers.add(ai_dec.actual_controller)
+        if ai_dec.mpc_result and ai_dec.mpc_result.optimal_u and len(ai_dec.mpc_result.optimal_u) > 1:
+            shifted = ai_dec.mpc_result.optimal_u[1:]
+            next_mpc_warm_u = [*shifted, shifted[-1]]
+        else:
+            next_mpc_warm_u = None
+
         ai_next_temp, _, _, ai_total_kw, _ = simulate_thermal_step(
             indoor_temp_c=ai_temp,
             outdoor_temp_c=d.outdoor_temp_c,
@@ -205,6 +221,9 @@ def run_counterfactual_verification(
         ai_cycling += abs(ai_dec.safety_result.final_setpoint_c - ai_sp)
         ai_sp = ai_dec.safety_result.final_setpoint_c
         ai_temp = ai_next_temp
+
+        if progress_callback is not None:
+            progress_callback(idx + 1, total_steps)
 
         rbc_kwh = compute_energy_kwh(rbc_total_kw, 60)
         ai_kwh = compute_energy_kwh(ai_total_kw, 60)
@@ -271,10 +290,16 @@ def run_counterfactual_verification(
         .limit(1)
     )
 
+    effective_label = ", ".join(sorted(observed_ai_controllers)) or reporting_controller
+    fallback_note = ""
+    if reporting_controller.upper() == "HYBRID" and observed_ai_controllers == {"MPC"}:
+        fallback_note = " (SAC RL policy not yet trained; Hybrid executed constrained MPC across all steps.)"
+
     methodology_notes = (
         f"IPMVP-Inspired Counterfactual Simulation Twin (Note: Simulation-based verification inspired by "
         f"IPMVP Option D concepts; not formal IPMVP certification). Baseline Controller: Conventional Rule-Based Control (RBC). "
-        f"Reporting Controller: {reporting_controller} guarded by Deterministic Safety Shield. "
+        f"Reporting Controller: {reporting_controller} (Effective Step Mode: {effective_label}) guarded by Deterministic Safety Shield."
+        f"{fallback_note} "
         f"Measurement Boundary: Whole-building simulated electrical load (HVAC + baseline non-HVAC) over {duration_hours} hours "
         f"with identical weather, event-aware occupancy, equipment constraints, and time-of-use tariffs."
     )
@@ -317,3 +342,43 @@ def run_counterfactual_verification(
     db.commit()
     db.refresh(run)
     return run
+
+
+def serialize_verification_run(run: VerificationRun) -> Dict[str, Any]:
+    """Serialize a persisted VerificationRun ORM row into response fields."""
+    return {
+        "id": run.id,
+        "building_id": run.building_id,
+        "duration_hours": run.duration_hours,
+        "baseline_controller": run.baseline_controller,
+        "reporting_controller": run.reporting_controller,
+        "seed": run.seed,
+        "start_time": run.start_time,
+        "comparable": run.comparable,
+        "comparability_notes": run.comparability_notes,
+        "rbc_energy_kwh": run.rbc_energy_kwh,
+        "ai_energy_kwh": run.ai_energy_kwh,
+        "energy_savings_kwh": run.energy_savings_kwh,
+        "energy_savings_pct": run.energy_savings_pct,
+        "rbc_peak_kw": run.rbc_peak_kw,
+        "ai_peak_kw": run.ai_peak_kw,
+        "peak_demand_reduction_kw": run.peak_demand_reduction_kw,
+        "rbc_cost": run.rbc_cost,
+        "ai_cost": run.ai_cost,
+        "cost_savings": run.cost_savings,
+        "rbc_co2_kg": run.rbc_co2_kg,
+        "ai_co2_kg": run.ai_co2_kg,
+        "co2_reduction_kg": run.co2_reduction_kg,
+        "rbc_avg_temp_c": run.rbc_avg_temp_c,
+        "ai_avg_temp_c": run.ai_avg_temp_c,
+        "rbc_comfort_violations": run.rbc_comfort_violations,
+        "ai_comfort_violations": run.ai_comfort_violations,
+        "rbc_vent_violations": run.rbc_vent_violations,
+        "ai_vent_violations": run.ai_vent_violations,
+        "rbc_cycling_score": run.rbc_cycling_score,
+        "ai_cycling_score": run.ai_cycling_score,
+        "forecast_mae_kw": run.forecast_mae_kw,
+        "methodology_notes": run.methodology_notes,
+        "hourly_comparison": json.loads(run.hourly_comparison_json or "[]"),
+        "created_at": run.created_at,
+    }

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.security import utc_now
@@ -242,4 +242,48 @@ class PerformanceReport(Base):
     created_by_email: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, index=True, nullable=False
+    )
+
+
+class VerificationJob(Base):
+    """Persisted background job state for long-running counterfactual verification runs."""
+
+    __tablename__ = "verification_jobs"
+    __table_args__ = (
+        Index("ix_verification_jobs_building_status", "building_id", "status", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, index=True)
+    building_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("buildings.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    requested_by_user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reporting_controller: Mapped[str] = mapped_column(String(24), nullable=False)
+    duration_hours: Mapped[int] = mapped_column(Integer, nullable=False)
+    seed: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True, nullable=False)
+    progress_pct: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    completed_steps: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    total_steps: Mapped[int] = mapped_column(Integer, nullable=False)
+    verification_run_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("verification_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import inspect
 
 from app.api.router import api_router
 from app.core.config import get_settings
@@ -11,10 +12,13 @@ from app.database.base import Base
 from app.database.seed import seed_database
 from app.database.session import SessionLocal, engine
 import app.models  # noqa: F401
+from app.services.verification_jobs import shutdown_verification_workers
 
 
 def initialize_database() -> None:
-    Base.metadata.create_all(bind=engine)
+    existing_tables = set(inspect(engine).get_table_names())
+    if not set(Base.metadata.tables.keys()).issubset(existing_tables):
+        Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         seed_database(db)
 
@@ -24,6 +28,7 @@ async def lifespan(_app: FastAPI):
     logger.info("Initializing Smart Energy Optimization Agent backend...")
     initialize_database()
     yield
+    shutdown_verification_workers(timeout=5.0)
     logger.info("Shutting down Smart Energy Optimization Agent backend.")
 
 

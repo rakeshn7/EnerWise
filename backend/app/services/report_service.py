@@ -1,4 +1,5 @@
 import csv
+import importlib.util
 import io
 import json
 from datetime import datetime, timedelta
@@ -13,18 +14,14 @@ from app.models.building import Building, BuildingSettings
 from app.models.energy import EnergyConsumptionRecord
 from app.services.calculations import compute_peak_demand_kw
 
-try:
-    from reportlab.lib.pagesizes import letter
-    from reportlab.pdfgen import canvas
-
-    REPORTLAB_AVAILABLE = True
-except Exception:
-    REPORTLAB_AVAILABLE = False
+REPORTLAB_AVAILABLE = importlib.util.find_spec("reportlab") is not None
 
 
 def render_pdf_report(summary: Dict[str, Any]) -> Optional[bytes]:
     if not REPORTLAB_AVAILABLE:
         return None
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=letter)
     width, height = letter

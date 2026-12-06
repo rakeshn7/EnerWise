@@ -140,3 +140,38 @@ def test_rl_untrained_status_is_honest_and_training_saves_loadable_sac_model(tmp
     )
     assert hybrid_decision.actual_controller in {"HYBRID", "MPC", "MPC_FALLBACK_TO_RBC"}
     assert s.temp_min_c <= hybrid_decision.safety_result.final_setpoint_c <= s.temp_max_c
+
+    # Repeated loads hit the in-memory SAC policy cache cleanly instead of reloading from disk
+    from app.rl.trainer import load_rl_policy
+
+    cached_1 = load_rl_policy(b.id, models_dir=models_dir)
+    cached_2 = load_rl_policy(b.id, models_dir=models_dir)
+    assert cached_1 is not None and cached_1 is cached_2
+
+    # Re-training updates the checkpoint and invalidates/refreshes cached instance cleanly
+    train_rl_policy(b, s, total_timesteps=200, seed=43, models_dir=models_dir)
+    cached_3 = load_rl_policy(b.id, models_dir=models_dir)
+    assert cached_3 is not None and cached_3 is not cached_1
+
+
+def test_rl_policy_cache_eviction_respects_max_entries(tmp_path: Path, monkeypatch):
+    from app.rl import trainer
+
+    b, s = _sample_building_and_settings()
+    models_dir = tmp_path / "rl_evict"
+    train_rl_policy(b, s, total_timesteps=200, seed=42, models_dir=models_dir)
+    trainer.clear_rl_policy_cache()
+
+    b2 = Building(**{c.name: getattr(b, c.name) for c in Building.__table__.columns if c.name != "id"}, id=101)
+    train_rl_policy(b2, s, total_timesteps=200, seed=43, models_dir=models_dir)
+    b3 = Building(**{c.name: getattr(b, c.name) for c in Building.__table__.columns if c.name != "id"}, id=102)
+    train_rl_policy(b3, s, total_timesteps=200, seed=44, models_dir=models_dir)
+
+    trainer.clear_rl_policy_cache()
+    monkeypatch.setattr(trainer, "_RL_CACHE_MAX_ENTRIES", 2)
+
+    assert trainer.load_rl_policy(99, models_dir=models_dir) is not None
+    assert trainer.load_rl_policy(101, models_dir=models_dir) is not None
+    assert trainer.load_rl_policy(102, models_dir=models_dir) is not None
+    assert len(trainer._RL_POLICY_CACHE) == 2
+    assert str(trainer.get_model_path(99, models_dir=models_dir)) not in trainer._RL_POLICY_CACHE

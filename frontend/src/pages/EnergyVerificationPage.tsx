@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -22,7 +22,7 @@ import {
 } from '../components/UI';
 import { useBuildingContext } from '../hooks/useBuildingContext';
 import { api } from '../services/api';
-import type { VerificationRun } from '../types/api';
+import type { VerificationJobStatus, VerificationRun } from '../types/api';
 import {
   formatCurrency,
   formatDateTime,
@@ -39,11 +39,29 @@ export function EnergyVerificationPage() {
   const [seed, setSeed] = useState<number>(42);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
+  const [jobStatus, setJobStatus] = useState<VerificationJobStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
+  const pollTimerRef = useRef<number | null>(null);
+  const activePollTokenRef = useRef<number>(0);
   const toast = useToast();
+
+  const stopPolling = useCallback(() => {
+    activePollTokenRef.current += 1;
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopPolling, [stopPolling]);
 
   const loadVerification = useCallback(async () => {
     if (!selectedBuilding) return;
+    stopPolling();
+    submitLockRef.current = false;
+    setRunning(false);
+    setJobStatus(null);
     setLoading(true);
     setError(null);
     try {
@@ -57,33 +75,113 @@ export function EnergyVerificationPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedBuilding]);
+  }, [selectedBuilding, stopPolling]);
 
   useEffect(() => {
     void loadVerification();
   }, [loadVerification]);
 
   const handleRunTwin = async () => {
-    if (!selectedBuilding) return;
+    if (!selectedBuilding || submitLockRef.current) return;
+    submitLockRef.current = true;
+    stopPolling();
+    const pollToken = activePollTokenRef.current;
+    const buildingId = selectedBuilding.id;
+
     setRunning(true);
     setError(null);
+    setJobStatus(null);
+
+    const finalize = () => {
+      if (activePollTokenRef.current === pollToken) {
+        submitLockRef.current = false;
+        setRunning(false);
+      }
+    };
+
     try {
-      const res = await api.runVerification(
-        selectedBuilding.id,
+      const submitted = await api.startVerificationJob(
+        buildingId,
         controller,
         duration,
         seed
       );
-      setActiveRun(res);
-      setRuns((prev) => [res, ...prev]);
-      toast.success(
-        'Verification twin completed',
-        `${controller} vs RBC: ${res.energy_savings_kwh.toFixed(1)} kWh savings verified.`
-      );
+      if (activePollTokenRef.current !== pollToken) return;
+      setJobStatus(submitted);
+
+      const handleTerminal = (terminal: VerificationJobStatus) => {
+        if (activePollTokenRef.current !== pollToken) return;
+        setJobStatus(terminal);
+        if (terminal.status === 'completed' && terminal.result) {
+          const completedRun = terminal.result;
+          setActiveRun(completedRun);
+          setRuns((prev) => [completedRun, ...prev.filter((r) => r.id !== completedRun.id)]);
+          toast.success(
+            'Verification twin completed',
+            `${terminal.reporting_controller} vs RBC: ${completedRun.energy_savings_kwh.toFixed(
+              1
+            )} kWh savings verified.`
+          );
+          finalize();
+        } else if (terminal.status === 'failed') {
+          setError(terminal.error_message || 'Verification twin job failed.');
+          finalize();
+        } else {
+          setError(
+            terminal.error_message ||
+              'Verification job finished without returning a result payload. Please reload or run again.'
+          );
+          finalize();
+        }
+      };
+
+      if (submitted.status === 'completed' || submitted.status === 'failed') {
+        handleTerminal(submitted);
+        return;
+      }
+
+      let transientPollFailures = 0;
+      const pollOnce = async () => {
+        if (activePollTokenRef.current !== pollToken) return;
+        try {
+          const latest = await api.getVerificationJob(submitted.job_id);
+          if (activePollTokenRef.current !== pollToken) return;
+          transientPollFailures = 0;
+
+          if (latest.status === 'completed' || latest.status === 'failed') {
+            handleTerminal(latest);
+            return;
+          }
+          setJobStatus(latest);
+          pollTimerRef.current = window.setTimeout(() => {
+            void pollOnce();
+          }, 500);
+        } catch (err) {
+          if (activePollTokenRef.current !== pollToken) return;
+          transientPollFailures += 1;
+          if (transientPollFailures < 3) {
+            pollTimerRef.current = window.setTimeout(() => {
+              void pollOnce();
+            }, 1000);
+            return;
+          }
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Lost connection while polling verification job progress.'
+          );
+          finalize();
+        }
+      };
+
+      pollTimerRef.current = window.setTimeout(() => {
+        void pollOnce();
+      }, 350);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verification twin failed.');
-    } finally {
-      setRunning(false);
+      if (activePollTokenRef.current === pollToken) {
+        setError(err instanceof Error ? err.message : 'Verification twin failed.');
+        finalize();
+      }
     }
   };
 
@@ -183,6 +281,38 @@ export function EnergyVerificationPage() {
       />
 
       {error ? <ErrorBanner message={error} onRetry={() => void loadVerification()} /> : null}
+
+      {running && jobStatus ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 rounded-md border border-border-subtle bg-bg-main px-4 py-3 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <StatusBadge tone="primary">
+                {jobStatus.status === 'queued' ? 'Queued' : 'Running Twin'}
+              </StatusBadge>
+              <span className="font-medium text-text-primary">
+                {jobStatus.reporting_controller} vs RBC ({jobStatus.completed_steps} /{' '}
+                {jobStatus.total_steps} hours)
+              </span>
+              {jobStatus.deduplicated ? (
+                <span className="text-text-secondary">· Attached to active job</span>
+              ) : null}
+            </div>
+            <span className="tabular-nums font-medium text-accent-primary">
+              {jobStatus.progress_pct}%
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-bg-secondary">
+            <div
+              className="h-full bg-accent-primary transition-all duration-300"
+              style={{ width: `${Math.max(5, jobStatus.progress_pct)}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
 
       {activeRun ? (
         <>

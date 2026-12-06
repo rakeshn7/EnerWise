@@ -12,6 +12,59 @@ from app.simulation.engine import ThermalRCBuildingSimulator
 from app.simulation.interface import SimulationAction
 
 
+def encode_rl_observation(
+    building: Building,
+    settings: BuildingSettings,
+    *,
+    indoor_temp_c: float,
+    outdoor_temp_c: float,
+    humidity_pct: float,
+    occupancy_count: int,
+    total_power_kw: float,
+    tariff_per_kwh: float,
+    recorded_at: datetime,
+    predicted_next_kw: float,
+) -> np.ndarray:
+    """Encode building sensor state into the normalized 9-float SAC observation vector."""
+    cap = max(1, int(building.capacity))
+    max_pow = max(50.0, float(building.hvac_capacity_kw + building.base_load_kw))
+    max_tariff = max(0.25, float(settings.peak_tariff_per_kwh))
+    hour = recorded_at.hour + recorded_at.minute / 60.0
+
+    return np.array(
+        [
+            np.clip((indoor_temp_c - 22.0) / 10.0, -2.0, 3.0),
+            np.clip((outdoor_temp_c - 25.0) / 15.0, -2.0, 3.0),
+            np.clip(humidity_pct / 100.0, 0.0, 1.0),
+            np.clip(occupancy_count / cap, 0.0, 1.5),
+            np.clip(total_power_kw / max_pow, 0.0, 1.5),
+            np.clip(tariff_per_kwh / max_tariff, 0.0, 1.5),
+            math.sin(2.0 * math.pi * hour / 24.0),
+            math.cos(2.0 * math.pi * hour / 24.0),
+            np.clip(predicted_next_kw / max_pow, 0.0, 1.5),
+        ],
+        dtype=np.float32,
+    )
+
+
+def map_rl_action(settings: BuildingSettings, action: np.ndarray) -> Tuple[float, float]:
+    """Map normalized [-1, 1]^2 SAC action vector into setpoint (°C) and ventilation (%)."""
+    a0 = float(np.clip(action[0], -1.0, 1.0))
+    a1 = float(np.clip(action[1], -1.0, 1.0))
+
+    sp_low = max(float(settings.hvac_min_setpoint_c), float(settings.temp_min_c) - 0.5)
+    sp_high = min(float(settings.hvac_max_setpoint_c), float(settings.temp_max_c) + 0.5)
+    if sp_low >= sp_high:
+        sp_low = float(settings.hvac_min_setpoint_c)
+        sp_high = float(settings.hvac_max_setpoint_c)
+
+    setpoint_c = sp_low + 0.5 * (a0 + 1.0) * (sp_high - sp_low)
+    vent_low = float(settings.ventilation_min_pct)
+    vent_high = min(90.0, max(vent_low + 10.0, 85.0))
+    ventilation_pct = vent_low + 0.5 * (a1 + 1.0) * (vent_high - vent_low)
+    return round(setpoint_c, 2), round(ventilation_pct, 1)
+
+
 class BuildingHVACGymEnv(gym.Env):
     """
     Custom Gymnasium environment wrapping ThermalRCBuildingSimulator for Soft Actor-Critic (SAC).
@@ -62,42 +115,21 @@ class BuildingHVACGymEnv(gym.Env):
         )
 
     def _encode_observation(self, obs, predicted_next_kw: float) -> np.ndarray:
-        cap = max(1, int(self.building.capacity))
-        max_pow = max(50.0, float(self.building.hvac_capacity_kw + self.building.base_load_kw))
-        max_tariff = max(0.25, float(self.settings.peak_tariff_per_kwh))
-        hour = obs.recorded_at.hour + obs.recorded_at.minute / 60.0
-
-        vec = np.array(
-            [
-                np.clip((obs.indoor_temp_c - 22.0) / 10.0, -2.0, 3.0),
-                np.clip((obs.outdoor_temp_c - 25.0) / 15.0, -2.0, 3.0),
-                np.clip(obs.humidity_pct / 100.0, 0.0, 1.0),
-                np.clip(obs.occupancy_count / cap, 0.0, 1.5),
-                np.clip(obs.total_power_kw / max_pow, 0.0, 1.5),
-                np.clip(obs.tariff_per_kwh / max_tariff, 0.0, 1.5),
-                math.sin(2.0 * math.pi * hour / 24.0),
-                math.cos(2.0 * math.pi * hour / 24.0),
-                np.clip(predicted_next_kw / max_pow, 0.0, 1.5),
-            ],
-            dtype=np.float32,
+        return encode_rl_observation(
+            self.building,
+            self.settings,
+            indoor_temp_c=obs.indoor_temp_c,
+            outdoor_temp_c=obs.outdoor_temp_c,
+            humidity_pct=obs.humidity_pct,
+            occupancy_count=obs.occupancy_count,
+            total_power_kw=obs.total_power_kw,
+            tariff_per_kwh=obs.tariff_per_kwh,
+            recorded_at=obs.recorded_at,
+            predicted_next_kw=predicted_next_kw,
         )
-        return vec
 
     def map_action(self, action: np.ndarray) -> Tuple[float, float]:
-        a0 = float(np.clip(action[0], -1.0, 1.0))
-        a1 = float(np.clip(action[1], -1.0, 1.0))
-
-        sp_low = max(float(self.settings.hvac_min_setpoint_c), float(self.settings.temp_min_c) - 0.5)
-        sp_high = min(float(self.settings.hvac_max_setpoint_c), float(self.settings.temp_max_c) + 0.5)
-        if sp_low >= sp_high:
-            sp_low = float(self.settings.hvac_min_setpoint_c)
-            sp_high = float(self.settings.hvac_max_setpoint_c)
-
-        setpoint_c = sp_low + 0.5 * (a0 + 1.0) * (sp_high - sp_low)
-        vent_low = float(self.settings.ventilation_min_pct)
-        vent_high = min(90.0, max(vent_low + 10.0, 85.0))
-        ventilation_pct = vent_low + 0.5 * (a1 + 1.0) * (vent_high - vent_low)
-        return round(setpoint_c, 2), round(ventilation_pct, 1)
+        return map_rl_action(self.settings, action)
 
     def reset(
         self, *, seed: Optional[int] = None, options: Optional[Dict[str, Any]] = None
