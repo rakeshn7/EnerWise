@@ -531,20 +531,38 @@ describe('Smart Energy Optimization Agent Frontend', () => {
     window.history.pushState({}, '', '/');
   });
 
-  it('redirects unauthenticated visitors to login and allows demo account fill', async () => {
-    installMockFetch();
+  it('redirects unauthenticated visitors to login without exposing demo credentials and supports sign in / registration', async () => {
+    const fetchSpy = installMockFetch();
     render(<App />);
 
     expect(
       await screen.findByRole('heading', { name: /Smart Energy Optimization Agent/i })
     ).toBeInTheDocument();
 
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: /Use demo/i }));
+    expect(screen.queryByRole('button', { name: /Use demo/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Seeded Hackathon Demo Account/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/EnerWiseDemo2026!/i)).not.toBeInTheDocument();
 
-    expect(screen.getByLabelText(/Email Address/i)).toHaveValue(
-      'facility.manager@enerwise.io'
-    );
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: /Create account/i }));
+    expect(screen.getByLabelText(/Full Name/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Create operator account/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^Sign in$/i }));
+    await user.type(screen.getByLabelText(/Email Address/i), 'operator@company.com');
+    await user.type(screen.getByLabelText(/Password/i), 'StrongPass123!');
+    await user.click(screen.getByRole('button', { name: /Sign in to workspace/i }));
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/auth/login'),
+        expect.objectContaining({ method: 'POST' })
+      );
+    });
+    expect(
+      await screen.findByRole('heading', { name: /Facility Energy Overview/i })
+    ).toBeInTheDocument();
   });
 
   it('renders the enterprise dashboard, sidebar navigation, and backend metrics when authenticated', async () => {
