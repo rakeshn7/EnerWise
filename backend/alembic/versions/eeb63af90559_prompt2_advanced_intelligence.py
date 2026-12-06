@@ -204,10 +204,10 @@ def upgrade() -> None:
     op.create_index(op.f('ix_preconditioning_plans_building_id'), 'preconditioning_plans', ['building_id'], unique=False)
     op.create_index(op.f('ix_preconditioning_plans_created_at'), 'preconditioning_plans', ['created_at'], unique=False)
     op.create_index(op.f('ix_preconditioning_plans_id'), 'preconditioning_plans', ['id'], unique=False)
-    op.add_column('building_settings', sa.Column('preconditioning_enabled', sa.Boolean(), server_default='1', nullable=False))
+    op.add_column('building_settings', sa.Column('preconditioning_enabled', sa.Boolean(), server_default=sa.true(), nullable=False))
     op.add_column('building_settings', sa.Column('preconditioning_mode', sa.String(length=24), server_default='automatic', nullable=False))
-    op.add_column('building_settings', sa.Column('require_human_approval', sa.Boolean(), server_default='0', nullable=False))
-    op.add_column('building_settings', sa.Column('max_setpoint_step_c', sa.Float(), server_default='2.5', nullable=False))
+    op.add_column('building_settings', sa.Column('require_human_approval', sa.Boolean(), server_default=sa.false(), nullable=False))
+    op.add_column('building_settings', sa.Column('max_setpoint_step_c', sa.Float(), server_default=sa.text('2.5'), nullable=False))
     # ### end Alembic commands ###
 
 

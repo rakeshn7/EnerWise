@@ -9,6 +9,9 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    false,
+    text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -37,7 +40,7 @@ class Building(Base):
     thermal_capacitance: Mapped[float] = mapped_column(Float, default=18.0, nullable=False)
     base_load_kw: Mapped[float] = mapped_column(Float, default=180.0, nullable=False)
     is_shared_demo: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default="0", nullable=False
+        Boolean, default=False, server_default=false(), nullable=False
     )
     created_by: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -142,16 +145,16 @@ class BuildingSettings(Base):
     notify_safety_fallback: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     high_demand_threshold_kw: Mapped[float] = mapped_column(Float, default=700.0, nullable=False)
     preconditioning_enabled: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default="1", nullable=False
+        Boolean, default=True, server_default=true(), nullable=False
     )
     preconditioning_mode: Mapped[str] = mapped_column(
         String(24), default="automatic", server_default="automatic", nullable=False
     )
     require_human_approval: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default="0", nullable=False
+        Boolean, default=False, server_default=false(), nullable=False
     )
     max_setpoint_step_c: Mapped[float] = mapped_column(
-        Float, default=2.5, server_default="2.5", nullable=False
+        Float, default=2.5, server_default=text("2.5"), nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False

@@ -1,11 +1,10 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
 
 from app.core.config import get_settings
 from app.database.base import Base
-from app.database.session import create_engine_with_fallback
+from app.database.engine_factory import build_engine, normalize_database_url
 import app.models  # noqa: F401
 
 config = context.config
@@ -17,7 +16,7 @@ target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
-    url = get_settings().DATABASE_URL
+    url = normalize_database_url(get_settings().DATABASE_URL)
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -31,17 +30,19 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    connectable = create_engine_with_fallback()
+    connectable = build_engine(get_settings().DATABASE_URL, use_null_pool=True)
+    try:
+        with connectable.connect() as connection:
+            context.configure(
+                connection=connection,
+                target_metadata=target_metadata,
+                compare_type=True,
+            )
 
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            compare_type=True,
-        )
-
-        with context.begin_transaction():
-            context.run_migrations()
+            with context.begin_transaction():
+                context.run_migrations()
+    finally:
+        connectable.dispose()
 
 
 if context.is_offline_mode():
