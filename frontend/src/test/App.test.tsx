@@ -774,4 +774,225 @@ describe('Smart Energy Optimization Agent Frontend', () => {
     expect(await screen.findByRole('button', { name: /Sign in to workspace/i })).toBeInTheDocument();
     expect(getStoredToken()).toBeNull();
   });
+
+  it('polls background verification jobs with progress, prevents duplicate submissions, and displays completion', async () => {
+    setStoredToken('valid-token');
+    const baseFetch = installMockFetch();
+    const originalImpl = baseFetch.getMockImplementation();
+
+    let postCount = 0;
+    let pollCount = 0;
+    baseFetch.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/verification/jobs')) {
+        postCount += 1;
+        return new Response(
+          JSON.stringify({
+            job_id: 'job-uuid-123',
+            building_id: 1,
+            reporting_controller: 'HYBRID',
+            duration_hours: 24,
+            seed: 42,
+            status: 'running',
+            progress_pct: 25,
+            completed_steps: 6,
+            total_steps: 24,
+            deduplicated: false,
+            verification_run_id: null,
+            error_message: null,
+            created_at: '2026-06-15T12:00:00Z',
+            started_at: '2026-06-15T12:00:00Z',
+            completed_at: null,
+            result: null,
+          }),
+          { status: 202 }
+        );
+      }
+      if (url.endsWith('/verification/jobs/job-uuid-123')) {
+        pollCount += 1;
+        const done = pollCount >= 2;
+        return new Response(
+          JSON.stringify({
+            job_id: 'job-uuid-123',
+            building_id: 1,
+            reporting_controller: 'HYBRID',
+            duration_hours: 24,
+            seed: 42,
+            status: done ? 'completed' : 'running',
+            progress_pct: done ? 100 : 63,
+            completed_steps: done ? 24 : 15,
+            total_steps: 24,
+            deduplicated: false,
+            verification_run_id: done ? 6 : null,
+            error_message: null,
+            created_at: '2026-06-15T12:00:00Z',
+            started_at: '2026-06-15T12:00:00Z',
+            completed_at: done ? '2026-06-15T12:00:01Z' : null,
+            result: done
+              ? {
+                  id: 6,
+                  building_id: 1,
+                  duration_hours: 24,
+                  baseline_controller: 'RBC',
+                  reporting_controller: 'HYBRID',
+                  seed: 42,
+                  start_time: '2026-06-15T00:00:00Z',
+                  comparable: true,
+                  comparability_notes: 'Fair counterfactual comparison verified.',
+                  rbc_energy_kwh: 12000.0,
+                  ai_energy_kwh: 10980.0,
+                  energy_savings_kwh: 1020.0,
+                  energy_savings_pct: 8.5,
+                  rbc_peak_kw: 680.0,
+                  ai_peak_kw: 610.0,
+                  peak_demand_reduction_kw: 70.0,
+                  rbc_cost: 2100.0,
+                  ai_cost: 1890.0,
+                  cost_savings: 210.0,
+                  rbc_co2_kg: 5040.0,
+                  ai_co2_kg: 4611.6,
+                  co2_reduction_kg: 428.4,
+                  rbc_avg_temp_c: 22.9,
+                  ai_avg_temp_c: 23.0,
+                  rbc_comfort_violations: 0,
+                  ai_comfort_violations: 0,
+                  rbc_vent_violations: 0,
+                  ai_vent_violations: 0,
+                  rbc_cycling_score: 4.1,
+                  ai_cycling_score: 2.9,
+                  forecast_mae_kw: 14.2,
+                  methodology_notes: 'IPMVP-Inspired Counterfactual Simulation Twin.',
+                  hourly_comparison: [],
+                  created_at: '2026-06-15T12:00:01Z',
+                }
+              : null,
+          }),
+          { status: 200 }
+        );
+      }
+      return originalImpl!(input, init);
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('heading', { name: /Facility Energy Overview/i });
+
+    await user.click(screen.getByRole('link', { name: 'Energy Verification' }));
+    const runTwinBtn = await screen.findByRole('button', { name: /Run Verification Twin/i });
+
+    await user.click(runTwinBtn);
+    await user.click(runTwinBtn); // second click while in-flight must be ignored
+
+    expect(await screen.findByText(/25%/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Verification twin completed/i, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(postCount).toBe(1);
+    expect(await screen.findByText(/1,020\.0 kWh/i)).toBeInTheDocument();
+  });
+
+  it('translates Failed to fetch transport errors and failed verification jobs cleanly', async () => {
+    setStoredToken('valid-token');
+    const baseFetch = installMockFetch();
+    const originalImpl = baseFetch.getMockImplementation();
+
+    let callNum = 0;
+    baseFetch.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/verification/jobs')) {
+        callNum += 1;
+        if (callNum === 1) {
+          throw new TypeError('Failed to fetch');
+        }
+        return new Response(
+          JSON.stringify({
+            job_id: 'job-fail-1',
+            building_id: 1,
+            reporting_controller: 'HYBRID',
+            duration_hours: 24,
+            seed: 42,
+            status: 'failed',
+            progress_pct: 0,
+            completed_steps: 0,
+            total_steps: 24,
+            deduplicated: false,
+            verification_run_id: null,
+            error_message: 'Simulation aborted safely due to invalid bounds.',
+            created_at: '2026-06-15T12:00:00Z',
+            started_at: '2026-06-15T12:00:00Z',
+            completed_at: '2026-06-15T12:00:00Z',
+            result: null,
+          }),
+          { status: 202 }
+        );
+      }
+      return originalImpl!(input, init);
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('heading', { name: /Facility Energy Overview/i });
+    await user.click(screen.getByRole('link', { name: 'Energy Verification' }));
+
+    const runTwinBtn = await screen.findByRole('button', { name: /Run Verification Twin/i });
+    await user.click(runTwinBtn);
+    expect(
+      await screen.findByText(/Unable to reach the EnerWise backend/i)
+    ).toBeInTheDocument();
+
+    await user.click(runTwinBtn);
+    expect(
+      await screen.findByText(/Simulation aborted safely due to invalid bounds/i)
+    ).toBeInTheDocument();
+  });
+
+  it('releases submission lock and renders error if a completed job omits its result payload', async () => {
+    setStoredToken('valid-token');
+    const baseFetch = installMockFetch();
+    const originalImpl = baseFetch.getMockImplementation();
+
+    let postCount = 0;
+    baseFetch.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/verification/jobs')) {
+        postCount += 1;
+        return new Response(
+          JSON.stringify({
+            job_id: `job-null-result-${postCount}`,
+            building_id: 1,
+            reporting_controller: 'HYBRID',
+            duration_hours: 24,
+            seed: 42,
+            status: 'completed',
+            progress_pct: 100,
+            completed_steps: 24,
+            total_steps: 24,
+            deduplicated: false,
+            verification_run_id: null,
+            error_message: null,
+            created_at: '2026-06-15T12:00:00Z',
+            started_at: '2026-06-15T12:00:00Z',
+            completed_at: '2026-06-15T12:00:00Z',
+            result: null,
+          }),
+          { status: 202 }
+        );
+      }
+      return originalImpl!(input, init);
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('heading', { name: /Facility Energy Overview/i });
+    await user.click(screen.getByRole('link', { name: 'Energy Verification' }));
+
+    const runTwinBtn = await screen.findByRole('button', { name: /Run Verification Twin/i });
+    await user.click(runTwinBtn);
+
+    expect(
+      await screen.findByText(/finished without returning a result payload/i)
+    ).toBeInTheDocument();
+    expect(runTwinBtn).toBeEnabled();
+
+    await user.click(runTwinBtn);
+    await waitFor(() => expect(postCount).toBe(2));
+  });
 });

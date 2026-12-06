@@ -97,11 +97,19 @@ export function OptimizationPage() {
       );
       setMode(chosenMode);
       setActiveRun(run);
-      const [hist, appList] = await Promise.all([
-        api.getOptimizationHistory(selectedBuilding.id, 15),
-        api.listApprovals(selectedBuilding.id),
-      ]);
-      setHistory(hist);
+      const appList = await api.listApprovals(selectedBuilding.id);
+      setHistory((prev) =>
+        prev
+          ? {
+              ...prev,
+              runs: [run, ...prev.runs.filter((r) => r.id !== run.id)].slice(0, 15),
+            }
+          : {
+              building_id: selectedBuilding.id,
+              runs: [run],
+              control_actions: [],
+            }
+      );
       setApprovals(appList);
       if (run.fallback_triggered) {
         toast.warning(
@@ -178,7 +186,14 @@ export function OptimizationPage() {
         await api.approveRequest(id, undefined, 'Approved by facility operator.');
         toast.success('Recommendation approved', 'Recommended HVAC control action applied.');
       }
-      await loadOptimization();
+      if (selectedBuilding) {
+        const [hist, appList] = await Promise.all([
+          api.getOptimizationHistory(selectedBuilding.id, 15),
+          api.listApprovals(selectedBuilding.id),
+        ]);
+        setHistory(hist);
+        setApprovals(appList);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to process approval.');
     }

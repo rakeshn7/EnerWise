@@ -25,6 +25,7 @@ import type {
   SimulationSession,
   SystemAlert,
   User,
+  VerificationJobStatus,
   VerificationRun,
 } from '../types/api';
 
@@ -115,25 +116,74 @@ export class ApiError extends Error {
   }
 }
 
+interface RequestOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+const DEFAULT_TIMEOUT_MS = 30000;
+
+function formatTransportError(err: unknown): ApiError {
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return new ApiError(
+      0,
+      'Request timed out waiting for the EnerWise backend. The server may still be waking up; please try again.'
+    );
+  }
+  if (err instanceof TypeError) {
+    return new ApiError(
+      0,
+      'Unable to reach the EnerWise backend (network connection error or server waking up). Please retry in a few seconds.'
+    );
+  }
+  return new ApiError(
+    0,
+    err instanceof Error ? err.message : 'Network error communicating with EnerWise API.'
+  );
+}
+
 async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestOptions = {},
   canRetryAuth = true
 ): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchOptions } = options;
   const token = getStoredToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
+    ...(fetchOptions.headers as Record<string, string> | undefined),
   };
 
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const externalSignal = fetchOptions.signal;
+  const abortFromExternal = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', abortFromExternal, { once: true });
+    }
+  }
+  const timerId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...fetchOptions,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    throw formatTransportError(err);
+  } finally {
+    globalThis.clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', abortFromExternal);
+    }
+  }
 
   const isAuthBypassPath =
     path.startsWith('/auth/login') ||
@@ -322,6 +372,7 @@ export const api = {
   trainRL: (buildingId: number, totalTimesteps = 3000, seed = 42) =>
     request<RLStatus>('/rl/train', {
       method: 'POST',
+      timeoutMs: 180000,
       body: JSON.stringify({
         building_id: buildingId,
         total_timesteps: totalTimesteps,
@@ -412,12 +463,33 @@ export const api = {
   ) =>
     request<VerificationRun>('/verification/run', {
       method: 'POST',
+      timeoutMs: 120000,
       body: JSON.stringify({
         building_id: buildingId,
         reporting_controller: reportingController,
         duration_hours: durationHours,
         seed,
       }),
+    }),
+  startVerificationJob: (
+    buildingId: number,
+    reportingController: 'MPC' | 'RL' | 'HYBRID' = 'HYBRID',
+    durationHours = 24,
+    seed = 42
+  ) =>
+    request<VerificationJobStatus>('/verification/jobs', {
+      method: 'POST',
+      timeoutMs: 15000,
+      body: JSON.stringify({
+        building_id: buildingId,
+        reporting_controller: reportingController,
+        duration_hours: durationHours,
+        seed,
+      }),
+    }),
+  getVerificationJob: (jobId: string) =>
+    request<VerificationJobStatus>(`/verification/jobs/${jobId}`, {
+      timeoutMs: 15000,
     }),
   getVerificationHistory: (buildingId: number) =>
     request<VerificationRun[]>(`/verification/history/${buildingId}`),
@@ -467,12 +539,22 @@ export const api = {
     canRetryAuth = true
   ): Promise<Blob> => {
     const token = getStoredToken();
-    const res = await fetch(
-      `${API_BASE_URL}/reports/${reportId}/download?format=${format}`,
-      {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      }
-    );
+    const controller = new AbortController();
+    const timerId = globalThis.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(
+        `${API_BASE_URL}/reports/${reportId}/download?format=${format}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          signal: controller.signal,
+        }
+      );
+    } catch (err) {
+      throw formatTransportError(err);
+    } finally {
+      globalThis.clearTimeout(timerId);
+    }
     if (res.status === 401) {
       if (canRetryAuth && (await tryRefreshSession())) {
         return api.downloadReportFile(reportId, format, false);

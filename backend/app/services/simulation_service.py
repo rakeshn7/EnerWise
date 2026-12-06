@@ -113,56 +113,55 @@ def advance_simulation_steps(
     rbc_temp = session.current_indoor_temp_c
     rbc_sp = session.current_setpoint_c
 
-    for _ in range(steps):
+    horizon_steps = max(1, min(12, settings.mpc_horizon_hours))
+    all_disturbances = (
+        compute_event_aware_disturbances(
+            db,
+            building,
+            settings,
+            start_time=base_time,
+            horizon_hours=max(1, steps) + horizon_steps,
+        )
+        if settings.active_controller_mode in {"MPC", "RL", "HYBRID"}
+        else []
+    )
+
+    for step_idx in range(steps):
         sim_time = ensure_utc(sim._current_time)
         current_temp = sim._indoor_temp_c
 
         if settings.active_controller_mode in {"MPC", "RL", "HYBRID"}:
-            disturbances = compute_event_aware_disturbances(
-                db,
-                building,
-                settings,
-                start_time=sim_time,
-                horizon_hours=max(1, min(12, settings.mpc_horizon_hours)),
-            )
-            opt_res = mpc.optimize(
-                current_indoor_temp_c=current_temp,
-                current_setpoint_c=session.current_setpoint_c,
-                disturbances=disturbances,
-            )
-            if settings.active_controller_mode in {"RL", "HYBRID"}:
-                try:
-                    d0 = disturbances[0]
-                    h_dec = hybrid.decide_step(
-                        requested_mode=settings.active_controller_mode,
-                        indoor_temp_c=current_temp,
-                        outdoor_temp_c=d0.outdoor_temp_c,
-                        humidity_pct=d0.humidity_pct,
-                        occupancy_count=d0.occupancy_count,
-                        current_setpoint_c=session.current_setpoint_c,
-                        timestamp=sim_time,
-                        tariff_per_kwh=d0.tariff_per_kwh,
-                        predicted_demand_kw=building.base_load_kw,
-                        disturbances=disturbances,
-                    )
-                    chosen_sp = h_dec.safety_result.final_setpoint_c
-                    chosen_vent = h_dec.safety_result.final_ventilation_pct
-                    controller_label = h_dec.actual_controller
-                    safety_status = h_dec.safety_result.decision
-                    reason = h_dec.reasoning
-                    fallback_triggered = h_dec.safety_result.decision == "FALLBACK_TO_RBC"
-                    fallback_reason = (
-                        h_dec.safety_result.reason if fallback_triggered else None
-                    )
-                except ValueError:
-                    chosen_sp = opt_res.recommended_setpoint_c
-                    chosen_vent = opt_res.ventilation_pct
-                    controller_label = opt_res.actual_mode
-                    safety_status = opt_res.safety_status
-                    reason = opt_res.explanation
-                    fallback_triggered = opt_res.fallback_triggered
-                    fallback_reason = opt_res.fallback_reason
-            else:
+            disturbances = all_disturbances[step_idx : step_idx + horizon_steps]
+            try:
+                d0 = disturbances[0]
+                h_dec = hybrid.decide_step(
+                    requested_mode=settings.active_controller_mode,
+                    indoor_temp_c=current_temp,
+                    outdoor_temp_c=d0.outdoor_temp_c,
+                    humidity_pct=d0.humidity_pct,
+                    occupancy_count=d0.occupancy_count,
+                    current_setpoint_c=session.current_setpoint_c,
+                    timestamp=sim_time,
+                    tariff_per_kwh=d0.tariff_per_kwh,
+                    predicted_demand_kw=building.base_load_kw,
+                    disturbances=disturbances,
+                )
+                opt_res = h_dec.mpc_result
+                chosen_sp = h_dec.safety_result.final_setpoint_c
+                chosen_vent = h_dec.safety_result.final_ventilation_pct
+                controller_label = h_dec.actual_controller
+                safety_status = h_dec.safety_result.decision
+                reason = h_dec.reasoning
+                fallback_triggered = h_dec.safety_result.decision == "FALLBACK_TO_RBC"
+                fallback_reason = (
+                    h_dec.safety_result.reason if fallback_triggered else None
+                )
+            except ValueError:
+                opt_res = mpc.optimize(
+                    current_indoor_temp_c=current_temp,
+                    current_setpoint_c=session.current_setpoint_c,
+                    disturbances=disturbances,
+                )
                 chosen_sp = opt_res.recommended_setpoint_c
                 chosen_vent = opt_res.ventilation_pct
                 controller_label = opt_res.actual_mode

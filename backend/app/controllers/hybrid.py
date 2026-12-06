@@ -1,16 +1,13 @@
-import math
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
-
-import numpy as np
+from typing import Optional, Sequence
 
 from app.controllers.rbc import RuleBasedController
 from app.core.security import utc_now
 from app.models.building import Building, BuildingSettings
-from app.optimization.mpc import ModelPredictiveController
-from app.rl.env import BuildingHVACGymEnv
+from app.optimization.mpc import MPCResult, ModelPredictiveController
+from app.rl.env import encode_rl_observation, map_rl_action
 from app.rl.trainer import load_rl_policy
 from app.safety.shield import (
     DeterministicSafetyShield,
@@ -31,6 +28,7 @@ class HybridControlDecision:
     hvac_mode: str
     predicted_power_kw: float
     reasoning: str
+    mpc_result: Optional[MPCResult] = None
 
 
 class HybridControlService:
@@ -65,27 +63,20 @@ class HybridControlService:
         ts: datetime,
         predicted_demand_kw: float,
     ) -> tuple[float, float]:
-        env = BuildingHVACGymEnv(self.building, self.settings)
-        cap = max(1, int(self.building.capacity))
-        max_pow = max(50.0, float(self.building.hvac_capacity_kw + self.building.base_load_kw))
-        max_tariff = max(0.25, float(self.settings.peak_tariff_per_kwh))
-        hour = ts.hour + ts.minute / 60.0
-        obs_vec = np.array(
-            [
-                np.clip((indoor_temp_c - 22.0) / 10.0, -2.0, 3.0),
-                np.clip((outdoor_temp_c - 25.0) / 15.0, -2.0, 3.0),
-                np.clip(humidity_pct / 100.0, 0.0, 1.0),
-                np.clip(occupancy_count / cap, 0.0, 1.5),
-                np.clip(total_power_kw / max_pow, 0.0, 1.5),
-                np.clip(tariff_per_kwh / max_tariff, 0.0, 1.5),
-                math.sin(2.0 * math.pi * hour / 24.0),
-                math.cos(2.0 * math.pi * hour / 24.0),
-                np.clip(predicted_demand_kw / max_pow, 0.0, 1.5),
-            ],
-            dtype=np.float32,
+        obs_vec = encode_rl_observation(
+            self.building,
+            self.settings,
+            indoor_temp_c=indoor_temp_c,
+            outdoor_temp_c=outdoor_temp_c,
+            humidity_pct=humidity_pct,
+            occupancy_count=occupancy_count,
+            total_power_kw=total_power_kw,
+            tariff_per_kwh=tariff_per_kwh,
+            recorded_at=ts,
+            predicted_next_kw=predicted_demand_kw,
         )
         action, _ = model.predict(obs_vec, deterministic=True)
-        return env.map_action(action)
+        return map_rl_action(self.settings, action)
 
     def decide_step(
         self,
@@ -99,6 +90,8 @@ class HybridControlService:
         tariff_per_kwh: float,
         predicted_demand_kw: float,
         disturbances=None,
+        warm_start_u: Optional[Sequence[float]] = None,
+        include_mpc_details: bool = True,
     ) -> HybridControlDecision:
         ts = timestamp or utc_now()
         mode = requested_mode.upper()
@@ -222,6 +215,8 @@ class HybridControlService:
             current_indoor_temp_c=indoor_temp_c,
             current_setpoint_c=current_setpoint_c,
             disturbances=dist,
+            warm_start_u=warm_start_u,
+            include_rbc_baseline=include_mpc_details,
         )
 
         proposed_sp = mpc_res.recommended_setpoint_c
@@ -299,4 +294,5 @@ class HybridControlService:
             hvac_mode=hvac_mode,
             predicted_power_kw=total_kw,
             reasoning=reasoning,
+            mpc_result=mpc_res,
         )

@@ -189,43 +189,118 @@ def run_optimization(
                 status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
             )
 
-        mpc = ModelPredictiveController(building, settings)
-        mpc_ref = mpc.optimize(
-            current_indoor_temp_c=current_temp,
-            current_setpoint_c=current_sp,
-            disturbances=disturbances,
-        )
-        actual_mode = h_dec.actual_controller
-        fallback_triggered = h_dec.safety_result.decision == "FALLBACK_TO_RBC"
-        fallback_reason = (
-            h_dec.safety_result.reason if fallback_triggered else None
-        )
-        solver_status = (
-            "SAC_POLICY"
-            if actual_mode == "RL"
-            else "HYBRID_MPC_SAC"
-            if actual_mode == "HYBRID"
-            else mpc_ref.solver_status
-        )
-        objective_value = mpc_ref.objective_value
-        pred_kwh = mpc_ref.predicted_energy_kwh
-        base_kwh = mpc_ref.baseline_rbc_energy_kwh
-        est_cost = mpc_ref.estimated_cost
-        base_cost = mpc_ref.baseline_rbc_cost
-        savings_kwh = mpc_ref.estimated_savings_kwh
-        savings_cost = mpc_ref.estimated_savings_cost
-        co2_saved = mpc_ref.estimated_co2_saved_kg
-        rec_sp = h_dec.safety_result.final_setpoint_c
-        vent_pct = h_dec.safety_result.final_ventilation_pct
-        hvac_mode = h_dec.hvac_mode
-        comfort_ok = h_dec.safety_result.comfort_ok
-        vent_ok = h_dec.safety_result.ventilation_ok
-        equip_ok = h_dec.safety_result.equipment_ok
-        safety_status = h_dec.safety_result.decision
-        explanation = f"{h_dec.reasoning} ({h_dec.safety_result.reason})"
-        trajectory = mpc_ref.trajectory
-        if trajectory:
-            trajectory[0].mpc_setpoint_c = rec_sp
+        if payload.controller_mode == "HYBRID" and h_dec.mpc_result is not None:
+            mpc_ref = h_dec.mpc_result
+            actual_mode = h_dec.actual_controller
+            fallback_triggered = h_dec.safety_result.decision == "FALLBACK_TO_RBC"
+            fallback_reason = (
+                h_dec.safety_result.reason if fallback_triggered else None
+            )
+            solver_status = (
+                "HYBRID_MPC_SAC" if actual_mode == "HYBRID" else mpc_ref.solver_status
+            )
+            objective_value = mpc_ref.objective_value
+            pred_kwh = mpc_ref.predicted_energy_kwh
+            base_kwh = mpc_ref.baseline_rbc_energy_kwh
+            est_cost = mpc_ref.estimated_cost
+            base_cost = mpc_ref.baseline_rbc_cost
+            savings_kwh = mpc_ref.estimated_savings_kwh
+            savings_cost = mpc_ref.estimated_savings_cost
+            co2_saved = mpc_ref.estimated_co2_saved_kg
+            rec_sp = h_dec.safety_result.final_setpoint_c
+            vent_pct = h_dec.safety_result.final_ventilation_pct
+            hvac_mode = h_dec.hvac_mode
+            comfort_ok = h_dec.safety_result.comfort_ok
+            vent_ok = h_dec.safety_result.ventilation_ok
+            equip_ok = h_dec.safety_result.equipment_ok
+            safety_status = h_dec.safety_result.decision
+            explanation = f"{h_dec.reasoning} ({h_dec.safety_result.reason})"
+            trajectory = mpc_ref.trajectory
+            if trajectory:
+                trajectory[0].mpc_setpoint_c = rec_sp
+        else:
+            # Standalone RL: evaluate actual SAC trajectory vs RBC baseline without redundant MPC solve
+            mpc_helper = ModelPredictiveController(building, settings)
+            rbc_sps, rbc_temps, rbc_powers, _ = mpc_helper._simulate_rbc_trajectory(
+                current_temp, current_sp, disturbances
+            )
+            rl_temp = current_temp
+            rl_sp_prev = current_sp
+            rl_powers: List[float] = []
+            rl_trajectory: List[MPCTrajectoryPoint] = []
+            for idx_step, d_step in enumerate(disturbances):
+                step_ts = datetime.fromisoformat(d_step.timestamp)
+                step_dec = (
+                    h_dec
+                    if idx_step == 0
+                    else hybrid.decide_step(
+                        requested_mode="RL",
+                        indoor_temp_c=rl_temp,
+                        outdoor_temp_c=d_step.outdoor_temp_c,
+                        humidity_pct=d_step.humidity_pct,
+                        occupancy_count=d_step.occupancy_count,
+                        current_setpoint_c=rl_sp_prev,
+                        timestamp=step_ts,
+                        tariff_per_kwh=d_step.tariff_per_kwh,
+                        predicted_demand_kw=rl_powers[-1] if rl_powers else building.base_load_kw,
+                    )
+                )
+                step_sp = step_dec.safety_result.final_setpoint_c
+                step_vent = step_dec.safety_result.final_ventilation_pct
+                next_t, _, _, step_kw, _ = simulate_thermal_step(
+                    indoor_temp_c=rl_temp,
+                    outdoor_temp_c=d_step.outdoor_temp_c,
+                    setpoint_c=step_sp,
+                    ventilation_pct=step_vent,
+                    occupancy_count=d_step.occupancy_count,
+                    building=building,
+                    settings=settings,
+                    is_operating=d_step.is_operating,
+                    dt_hours=1.0,
+                )
+                rl_powers.append(step_kw)
+                rl_trajectory.append(
+                    MPCTrajectoryPoint(
+                        step_hour=d_step.step_hour,
+                        timestamp=d_step.timestamp,
+                        outdoor_temp_c=d_step.outdoor_temp_c,
+                        occupancy_count=d_step.occupancy_count,
+                        tariff_per_kwh=d_step.tariff_per_kwh,
+                        rbc_setpoint_c=rbc_sps[idx_step],
+                        mpc_setpoint_c=step_sp,
+                        rbc_indoor_temp_c=rbc_temps[idx_step],
+                        mpc_indoor_temp_c=next_t,
+                        rbc_power_kw=rbc_powers[idx_step],
+                        mpc_power_kw=step_kw,
+                        ventilation_pct=step_vent,
+                    )
+                )
+                rl_temp = next_t
+                rl_sp_prev = step_sp
+
+            from app.services.calculations import compute_co2_emissions_kg
+
+            actual_mode = h_dec.actual_controller
+            fallback_triggered = h_dec.safety_result.decision == "FALLBACK_TO_RBC"
+            fallback_reason = h_dec.safety_result.reason if fallback_triggered else None
+            solver_status = "SAC_POLICY" if actual_mode == "RL" else "FALLBACK_TO_RBC"
+            pred_kwh = round(sum(rl_powers), 3)
+            base_kwh = round(sum(rbc_powers), 3)
+            est_cost = round(sum(p * d.tariff_per_kwh for p, d in zip(rl_powers, disturbances)), 3)
+            base_cost = round(sum(p * d.tariff_per_kwh for p, d in zip(rbc_powers, disturbances)), 3)
+            objective_value = est_cost
+            savings_kwh = round(base_kwh - pred_kwh, 3)
+            savings_cost = round(base_cost - est_cost, 3)
+            co2_saved = compute_co2_emissions_kg(savings_kwh, settings.grid_emission_factor_kg_per_kwh)
+            rec_sp = h_dec.safety_result.final_setpoint_c
+            vent_pct = h_dec.safety_result.final_ventilation_pct
+            hvac_mode = h_dec.hvac_mode
+            comfort_ok = h_dec.safety_result.comfort_ok
+            vent_ok = h_dec.safety_result.ventilation_ok
+            equip_ok = h_dec.safety_result.equipment_ok
+            safety_status = h_dec.safety_result.decision
+            explanation = f"{h_dec.reasoning} ({h_dec.safety_result.reason})"
+            trajectory = rl_trajectory
     else:
         mpc = ModelPredictiveController(building, settings)
         res = mpc.optimize(

@@ -5,6 +5,7 @@ from app.models.advanced import (
     PreconditioningPlan,
     RLTrainingRun,
     SafetyValidationLog,
+    VerificationJob,
     VerificationRun,
 )
 from app.models.building import Building, BuildingSettings, BuildingZone
@@ -38,6 +39,7 @@ __all__ = [
     "PreconditioningPlan",
     "SafetyValidationLog",
     "RLTrainingRun",
+    "VerificationJob",
     "VerificationRun",
     "ControlApprovalRequest",
     "PerformanceReport",

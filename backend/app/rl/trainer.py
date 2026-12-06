@@ -1,48 +1,79 @@
+from collections import OrderedDict
+import importlib.util
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+import threading
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.models.building import Building, BuildingSettings
-from app.rl.env import BuildingHVACGymEnv
 
-try:
-    from stable_baselines3 import SAC  # type: ignore
-    from stable_baselines3.common.callbacks import BaseCallback  # type: ignore
+SB3_AVAILABLE = importlib.util.find_spec("stable_baselines3") is not None
+SAC = None  # type: ignore
+BaseCallback = object  # type: ignore
 
-    SB3_AVAILABLE = True
-except Exception:
-    SAC = None  # type: ignore
-    BaseCallback = object  # type: ignore
-    SB3_AVAILABLE = False
+_RL_CACHE_MAX_ENTRIES = 32
+_RL_POLICY_CACHE_LOCK = threading.Lock()
+_SB3_IMPORT_LOCK = threading.Lock()
+_RL_POLICY_CACHE: "OrderedDict[str, Tuple[int, int, Any]]" = OrderedDict()
 
 
-class _EpisodeRewardCallback(BaseCallback):  # type: ignore[misc]
-    def __init__(self) -> None:
-        super().__init__()
-        self.episode_rewards: List[Dict[str, Any]] = []
-        self._running_reward = 0.0
-        self._ep_num = 0
+def _ensure_sb3_loaded():
+    global SAC, BaseCallback
+    if not SB3_AVAILABLE:
+        return None, None
+    if SAC is not None and BaseCallback is not object:
+        return SAC, BaseCallback
+    with _SB3_IMPORT_LOCK:
+        if SAC is None or BaseCallback is object:
+            from stable_baselines3 import SAC as _SAC  # type: ignore
+            from stable_baselines3.common.callbacks import BaseCallback as _BaseCallback  # type: ignore
 
-    def _on_step(self) -> bool:
-        rewards = self.locals.get("rewards")
-        dones = self.locals.get("dones")
-        if rewards is not None:
-            self._running_reward += float(rewards[0])
-        if dones is not None and bool(dones[0]):
-            self._ep_num += 1
-            self.episode_rewards.append(
-                {
-                    "episode": self._ep_num,
-                    "timestep": int(self.num_timesteps),
-                    "reward": round(self._running_reward, 3),
-                }
-            )
+            BaseCallback = _BaseCallback
+            SAC = _SAC
+        return SAC, BaseCallback
+
+
+def clear_rl_policy_cache(model_path: Optional[Path] = None) -> None:
+    """Clear cached SAC models (either all or a specific checkpoint path)."""
+    with _RL_POLICY_CACHE_LOCK:
+        if model_path is None:
+            _RL_POLICY_CACHE.clear()
+        else:
+            _RL_POLICY_CACHE.pop(str(model_path.resolve()), None)
+
+
+def _create_episode_reward_callback():
+    _, callback_base = _ensure_sb3_loaded()
+
+    class _EpisodeRewardCallback(callback_base):  # type: ignore[misc,valid-type]
+        def __init__(self) -> None:
+            super().__init__()
+            self.episode_rewards: List[Dict[str, Any]] = []
             self._running_reward = 0.0
-        return True
+            self._ep_num = 0
+
+        def _on_step(self) -> bool:
+            rewards = self.locals.get("rewards")
+            dones = self.locals.get("dones")
+            if rewards is not None:
+                self._running_reward += float(rewards[0])
+            if dones is not None and bool(dones[0]):
+                self._ep_num += 1
+                self.episode_rewards.append(
+                    {
+                        "episode": self._ep_num,
+                        "timestep": int(self.num_timesteps),
+                        "reward": round(self._running_reward, 3),
+                    }
+                )
+                self._running_reward = 0.0
+            return True
+
+    return _EpisodeRewardCallback()
 
 
 def _validate_safe_path(base_dir: Path, target_path: Path) -> Path:
@@ -116,12 +147,40 @@ def get_rl_model_status(
 def load_rl_policy(
     building_id: int, models_dir: Optional[Path] = None
 ):
-    if not SB3_AVAILABLE or SAC is None:
+    if not SB3_AVAILABLE:
         return None
     path = get_model_path(building_id, models_dir)
     if not path.exists():
         return None
-    return SAC.load(str(path))
+
+    stat = path.stat()
+    cache_key = str(path)
+    fingerprint = (stat.st_mtime_ns, stat.st_size)
+
+    with _RL_POLICY_CACHE_LOCK:
+        cached = _RL_POLICY_CACHE.get(cache_key)
+        if cached is not None and (cached[0], cached[1]) == fingerprint:
+            _RL_POLICY_CACHE.move_to_end(cache_key)
+            return cached[2]
+
+    sac_cls, _ = _ensure_sb3_loaded()
+    if sac_cls is None:
+        return None
+    model = sac_cls.load(str(path))
+    try:
+        post_stat = path.stat()
+        post_fingerprint = (post_stat.st_mtime_ns, post_stat.st_size)
+    except FileNotFoundError:
+        return model
+    if post_fingerprint == fingerprint:
+        with _RL_POLICY_CACHE_LOCK:
+            current_cached = _RL_POLICY_CACHE.get(cache_key)
+            if current_cached is None or (current_cached[0], current_cached[1]) != fingerprint:
+                _RL_POLICY_CACHE[cache_key] = (fingerprint[0], fingerprint[1], model)
+            _RL_POLICY_CACHE.move_to_end(cache_key)
+            while len(_RL_POLICY_CACHE) > _RL_CACHE_MAX_ENTRIES:
+                _RL_POLICY_CACHE.popitem(last=False)
+    return model
 
 
 def train_rl_policy(
@@ -131,14 +190,17 @@ def train_rl_policy(
     seed: int = 42,
     models_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    if not SB3_AVAILABLE or SAC is None:
+    sac_cls, _ = _ensure_sb3_loaded()
+    if not SB3_AVAILABLE or sac_cls is None:
         raise RuntimeError(
             "Stable-Baselines3 / Gymnasium is unavailable in this environment."
         )
 
+    from app.rl.env import BuildingHVACGymEnv
+
     env = BuildingHVACGymEnv(building, settings, episode_hours=24, base_seed=seed)
-    callback = _EpisodeRewardCallback()
-    model = SAC(
+    callback = _create_episode_reward_callback()
+    model = sac_cls(
         "MlpPolicy",
         env,
         learning_rate=3e-4,
@@ -152,7 +214,9 @@ def train_rl_policy(
     model.learn(total_timesteps=total_timesteps, callback=callback)
 
     model_path = get_model_path(building.id, models_dir)
+    clear_rl_policy_cache(model_path)
     model.save(str(model_path))
+    clear_rl_policy_cache(model_path)
 
     eval_metrics = evaluate_rl_policy(
         building, settings, episodes=2, seed=seed + 100, models_dir=models_dir
@@ -200,6 +264,8 @@ def evaluate_rl_policy(
         raise ValueError(
             "No trained SAC policy exists for this building. Train the RL model first."
         )
+
+    from app.rl.env import BuildingHVACGymEnv
 
     env = BuildingHVACGymEnv(building, settings, episode_hours=24, base_seed=seed)
     ep_rewards: List[float] = []

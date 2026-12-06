@@ -213,6 +213,27 @@ class VerificationRunResponse(BaseModel):
     created_at: UTCDatetime
 
 
+class VerificationJobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    job_id: str
+    building_id: int
+    reporting_controller: str
+    duration_hours: int
+    seed: int
+    status: str
+    progress_pct: int
+    completed_steps: int
+    total_steps: int
+    deduplicated: bool = False
+    verification_run_id: Optional[int] = None
+    error_message: Optional[str] = None
+    created_at: UTCDatetime
+    started_at: Optional[UTCDatetime] = None
+    completed_at: Optional[UTCDatetime] = None
+    result: Optional[VerificationRunResponse] = None
+
+
 # --- Human-in-the-Loop Approvals ---
 class ApprovalActionRequest(BaseModel):
     override_setpoint_c: Optional[float] = None
