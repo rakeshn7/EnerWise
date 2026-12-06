@@ -9,7 +9,7 @@ from app.controllers.hybrid import HybridControlService
 from app.controllers.rbc import RuleBasedController
 from app.core.cache import cache_service
 from app.core.security import ensure_utc, utc_now
-from app.models.advanced import SafetyValidationLog
+from app.models.advanced import BuildingEvent, SafetyValidationLog
 from app.models.building import Building, BuildingSettings
 from app.models.energy import EnergyConsumptionRecord
 from app.models.operations import (
@@ -27,7 +27,11 @@ from app.services.calculations import (
     compute_energy_kwh,
 )
 from app.services.events_service import compute_event_aware_disturbances
-from app.simulation.engine import ThermalRCBuildingSimulator, simulate_thermal_step
+from app.simulation.engine import (
+    ThermalRCBuildingSimulator,
+    compute_zone_weighted_ventilation,
+    simulate_thermal_step,
+)
 from app.simulation.interface import SimulationAction
 
 
@@ -87,9 +91,22 @@ def advance_simulation_steps(
 
     latest_reading = db.scalar(
         select(SensorReading)
-        .where(SensorReading.building_id == building.id)
+        .where(SensorReading.building_id == building.id, SensorReading.zone_key == "building")
         .order_by(desc(SensorReading.recorded_at))
         .limit(1)
+    )
+    latest_action = db.scalar(
+        select(HVACControlAction)
+        .where(HVACControlAction.building_id == building.id)
+        .order_by(desc(HVACControlAction.created_at))
+        .limit(1)
+    )
+    building_events = list(
+        db.scalars(
+            select(BuildingEvent)
+            .where(BuildingEvent.building_id == building.id)
+            .order_by(BuildingEvent.estimated_time)
+        ).all()
     )
     base_time = ensure_utc(session.current_sim_time)
     if latest_reading is not None:
@@ -102,6 +119,12 @@ def advance_simulation_steps(
         seed=session.seed + session.step_count,
         start_time=base_time,
         initial_indoor_temp_c=session.current_indoor_temp_c,
+    )
+    sim.warm_zone_states(
+        base_time,
+        setpoint_c=session.current_setpoint_c,
+        ventilation_pct=latest_action.ventilation_pct if latest_action else settings.ventilation_min_pct,
+        events=building_events,
     )
 
     rbc = RuleBasedController(building, settings)
@@ -228,7 +251,10 @@ def advance_simulation_steps(
             )
         )
 
-        step_res = sim.step(SimulationAction(setpoint_c=chosen_sp, ventilation_pct=chosen_vent))
+        step_res = sim.step(
+            SimulationAction(setpoint_c=chosen_sp, ventilation_pct=chosen_vent),
+            events=building_events,
+        )
         obs = step_res.observation
 
         # Counterfactual RBC baseline for honest energy verification
@@ -363,6 +389,7 @@ def advance_simulation_steps(
             db.flush()
             opt_run_id = run_row.id
 
+        agg_vent_pct = compute_zone_weighted_ventilation(step_res.zone_readings, building, settings)
         db.add(
             HVACControlAction(
                 building_id=building.id,
@@ -372,13 +399,13 @@ def advance_simulation_steps(
                 recommended_setpoint_c=chosen_sp,
                 applied_setpoint_c=obs.hvac_setpoint_c,
                 hvac_mode=obs.hvac_status,
-                ventilation_pct=chosen_vent,
+                ventilation_pct=agg_vent_pct,
                 predicted_demand_kw=obs.total_power_kw,
                 estimated_cost=energy_cost,
                 comfort_constraint_ok=(
                     settings.temp_min_c - 0.3 <= obs.indoor_temp_c <= settings.temp_max_c + 0.3
                 ),
-                ventilation_constraint_ok=(chosen_vent >= settings.ventilation_min_pct),
+                ventilation_constraint_ok=(agg_vent_pct >= settings.ventilation_min_pct),
                 equipment_constraint_ok=(
                     settings.hvac_min_setpoint_c <= obs.hvac_setpoint_c <= settings.hvac_max_setpoint_c
                 ),

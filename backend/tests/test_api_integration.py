@@ -195,12 +195,62 @@ def test_end_to_end_simulation_database_forecast_controller_analytics_flow(api_c
         timestamps = [r.recorded_at for r in readings]
         assert len(timestamps) == len(set(timestamps))
 
-    # 2. Live monitoring reflects simulated telemetry & labels
+    # 2. Live monitoring reflects simulated telemetry, labels & differentiated zones
     current = client.get(f"/api/monitoring/current/{b_id}", headers=headers)
     assert current.status_code == 200
     assert current.json()["is_simulated"] is True
     assert "simulated" in current.json()["data_source_label"].lower()
-    assert len(current.json()["zone_breakdown"]) >= 1
+    zones = current.json()["zone_breakdown"]
+    assert len(zones) == 4
+    assert len({z["occupancy_count"] for z in zones}) >= 3
+    assert len({z["ventilation_pct"] for z in zones}) == 4
+    assert len({z["hvac_power_kw"] for z in zones}) == 4
+    assert all(z["ventilation_pct"] >= 35.0 for z in zones)
+    sec_zone = next(z for z in zones if z["zone_code"] == "T1-SEC")
+    assert sec_zone["ventilation_pct"] >= 45.0
+    assert sum(z["occupancy_count"] for z in zones) == current.json()["current_reading"]["occupancy_count"]
+    assert sum(z["hvac_power_kw"] for z in zones) == pytest.approx(
+        current.json()["current_reading"]["hvac_power_kw"], abs=0.02
+    )
+
+    # Verify building-level persisted HVAC control action ventilation stays consistent with zones
+    sim_hist = client.get(f"/api/optimization/history/{b_id}", headers=headers)
+    assert sim_hist.status_code == 200
+    latest_action = sim_hist.json()["control_actions"][0]
+    zone_vents = [z["ventilation_pct"] for z in zones]
+    assert min(zone_vents) - 1.0 <= latest_action["ventilation_pct"] <= max(zone_vents) + 1.0
+    assert latest_action["ventilation_constraint_ok"] is True
+
+    # Scheduling an arrival flight at current reading timestamp boosts Baggage Claim occupancy & ventilation
+    cur_ts = current.json()["current_reading"]["recorded_at"]
+    bag_before = next(z["occupancy_count"] for z in zones if z["zone_code"] == "T1-BAG")
+    bag_vent_before = next(z["ventilation_pct"] for z in zones if z["zone_code"] == "T1-BAG")
+    flight_ev = client.post(
+        f"/api/events/{b_id}",
+        headers=headers,
+        json={
+            "event_category": "flight",
+            "title": "EW-777 Heavy Arrival Surge",
+            "flight_number": "EW-777",
+            "direction": "arrival",
+            "terminal": "Terminal 1",
+            "delay_minutes": 0,
+            "zone_code": "T1-BAG",
+            "scheduled_time": cur_ts,
+            "expected_occupants": 450,
+        },
+    )
+    assert flight_ev.status_code == 201
+    after_ev = client.get(f"/api/monitoring/current/{b_id}", headers=headers)
+    assert after_ev.status_code == 200
+    bag_after = next(
+        z["occupancy_count"] for z in after_ev.json()["zone_breakdown"] if z["zone_code"] == "T1-BAG"
+    )
+    bag_vent_after = next(
+        z["ventilation_pct"] for z in after_ev.json()["zone_breakdown"] if z["zone_code"] == "T1-BAG"
+    )
+    assert bag_after > bag_before
+    assert bag_vent_after > bag_vent_before
 
     # Occupancy & events endpoint
     occ = client.get(f"/api/monitoring/occupancy/{b_id}", headers=headers)

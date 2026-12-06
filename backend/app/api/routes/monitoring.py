@@ -10,6 +10,7 @@ from app.api.deps import (
     get_current_user,
 )
 from app.database.session import get_db
+from app.models.advanced import BuildingEvent
 from app.models.operations import HVACControlAction
 from app.models.telemetry import OccupancyRecord, SensorReading
 from app.models.user import User
@@ -51,7 +52,7 @@ def get_current_monitoring(
 
     latest = db.scalar(
         select(SensorReading)
-        .where(SensorReading.building_id == building.id)
+        .where(SensorReading.building_id == building.id, SensorReading.zone_key == "building")
         .order_by(desc(SensorReading.recorded_at))
         .limit(1)
     )
@@ -73,6 +74,13 @@ def get_current_monitoring(
         .order_by(desc(HVACControlAction.created_at))
         .limit(1)
     )
+    events = list(
+        db.scalars(
+            select(BuildingEvent)
+            .where(BuildingEvent.building_id == building.id)
+            .order_by(BuildingEvent.estimated_time)
+        ).all()
+    )
 
     sim = ThermalRCBuildingSimulator(building, settings)
     zone_breakdown = sim._build_zone_breakdown(
@@ -80,6 +88,10 @@ def get_current_monitoring(
         latest.occupancy_count,
         latest_action.ventilation_pct if latest_action else settings.ventilation_min_pct,
         latest.hvac_power_kw,
+        timestamp=latest.recorded_at,
+        outdoor_temp_c=latest.outdoor_temp_c,
+        setpoint_c=latest.hvac_setpoint_c,
+        events=events,
     )
 
     return MonitoringCurrentResponse(
@@ -120,7 +132,7 @@ def get_monitoring_history(
     )
     rows = db.scalars(
         select(SensorReading)
-        .where(SensorReading.building_id == building_id)
+        .where(SensorReading.building_id == building_id, SensorReading.zone_key == "building")
         .order_by(desc(SensorReading.recorded_at))
         .limit(hours)
     ).all()

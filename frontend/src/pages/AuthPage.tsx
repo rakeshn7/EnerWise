@@ -3,6 +3,20 @@ import { useNavigate } from 'react-router-dom';
 import { ApiError } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 
+function getDevDemoCredentials(): { email: string; password: string } | null {
+  if (import.meta.env.DEV !== true) {
+    return null;
+  }
+  const rawEmail = import.meta.env.VITE_DEV_DEMO_EMAIL;
+  const rawPassword = import.meta.env.VITE_DEV_DEMO_PASSWORD;
+  const demoEmail = typeof rawEmail === 'string' ? rawEmail.trim() : '';
+  const demoPassword = typeof rawPassword === 'string' ? rawPassword : '';
+  if (!demoEmail || !demoPassword) {
+    return null;
+  }
+  return { email: demoEmail, password: demoPassword };
+}
+
 export function AuthPage() {
   const { login, register } = useAuth();
   const navigate = useNavigate();
@@ -12,6 +26,17 @@ export function AuthPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const devDemoCredentials = getDevDemoCredentials();
+
+  const fillDemoAccount = () => {
+    if (import.meta.env.DEV !== true || !devDemoCredentials) {
+      return;
+    }
+    setMode('login');
+    setEmail(devDemoCredentials.email);
+    setPassword(devDemoCredentials.password);
+    setError(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,6 +200,28 @@ export function AuthPage() {
               : 'Create operator account'}
           </button>
         </form>
+
+        {import.meta.env.DEV === true && devDemoCredentials ? (
+          <div className="mt-6 rounded-md border border-border-subtle bg-bg-secondary p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium text-text-primary">
+                  Seeded Hackathon Demo Account
+                </p>
+                <p className="mt-0.5 text-[11px] text-text-secondary">
+                  {devDemoCredentials.email} (local dev autofill)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={fillDemoAccount}
+                className="shrink-0 rounded border border-border-subtle bg-bg-main px-2.5 py-1 text-xs font-medium text-accent-primary hover:bg-[#EEF4FA]"
+              >
+                Use demo
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );
