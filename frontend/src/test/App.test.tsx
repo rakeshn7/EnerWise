@@ -166,7 +166,52 @@ function installMockFetch(customBuildings = MOCK_BUILDINGS) {
           comfort_temp_max_c: 24.5,
           safety_status: 'PASSED',
           active_controller_mode: 'MPC',
-          zone_breakdown: [],
+          zone_breakdown: [
+            {
+              zone_id: 1,
+              zone_code: 'T1-CONC',
+              zone_name: 'Main Terminal Concourse',
+              zone_type: 'terminal_concourse',
+              indoor_temp_c: 23.2,
+              occupancy_count: 890,
+              capacity: 1600,
+              ventilation_pct: 52.4,
+              hvac_power_kw: 122.4,
+            },
+            {
+              zone_id: 2,
+              zone_code: 'T1-SEC',
+              zone_name: 'Security Screening Hall',
+              zone_type: 'security_checkpoint',
+              indoor_temp_c: 22.6,
+              occupancy_count: 520,
+              capacity: 900,
+              ventilation_pct: 61.8,
+              hvac_power_kw: 68.5,
+            },
+            {
+              zone_id: 3,
+              zone_code: 'T1-GATE',
+              zone_name: 'Departure Gates A1-A18',
+              zone_type: 'boarding_gates',
+              indoor_temp_c: 23.0,
+              occupancy_count: 540,
+              capacity: 1100,
+              ventilation_pct: 48.2,
+              hvac_power_kw: 84.1,
+            },
+            {
+              zone_id: 4,
+              zone_code: 'T1-BAG',
+              zone_name: 'Baggage Claim & Customs',
+              zone_type: 'baggage_claim',
+              indoor_temp_c: 23.4,
+              occupancy_count: 200,
+              capacity: 600,
+              ventilation_pct: 37.9,
+              hvac_power_kw: 35.2,
+            },
+          ],
         }),
         { status: 200 }
       );
@@ -528,6 +573,9 @@ describe('Smart Energy Optimization Agent Frontend', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.stubEnv('VITE_DEV_DEMO_EMAIL', '');
+    vi.stubEnv('VITE_DEV_DEMO_PASSWORD', '');
     window.history.pushState({}, '', '/');
   });
 
@@ -994,5 +1042,90 @@ describe('Smart Energy Optimization Agent Frontend', () => {
 
     await user.click(runTwinBtn);
     await waitFor(() => expect(postCount).toBe(2));
+  });
+
+  it('shows Use demo in development when dev env credentials exist and autofills only', async () => {
+    vi.stubEnv('DEV', true);
+    vi.stubEnv('PROD', false);
+    vi.stubEnv('VITE_DEV_DEMO_EMAIL', 'dev.operator@example.com');
+    vi.stubEnv('VITE_DEV_DEMO_PASSWORD', 'LocalDevAutofill99!');
+    const fetchSpy = installMockFetch();
+    const user = userEvent.setup();
+
+    render(<App />);
+    expect(
+      await screen.findByRole('heading', { name: /Smart Energy Optimization Agent/i })
+    ).toBeInTheDocument();
+
+    expect(screen.getByText(/Seeded Hackathon Demo Account/i)).toBeInTheDocument();
+    const demoBtn = screen.getByRole('button', { name: /Use demo/i });
+
+    // Switch to register mode first to verify Use demo returns to Sign in and only autofills
+    await user.click(screen.getByRole('button', { name: /Create account/i }));
+    await user.click(demoBtn);
+
+    expect(screen.getByLabelText(/Email Address/i)).toHaveValue('dev.operator@example.com');
+    expect(screen.getByLabelText(/Password/i)).toHaveValue('LocalDevAutofill99!');
+    expect(screen.getByRole('button', { name: /Sign in to workspace/i })).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('/auth/login'),
+      expect.anything()
+    );
+  });
+
+  it('hides Use demo when either development credential is missing', async () => {
+    vi.stubEnv('DEV', true);
+    vi.stubEnv('PROD', false);
+    vi.stubEnv('VITE_DEV_DEMO_EMAIL', 'only.email@example.com');
+    vi.stubEnv('VITE_DEV_DEMO_PASSWORD', '');
+    installMockFetch();
+
+    render(<App />);
+    expect(
+      await screen.findByRole('heading', { name: /Smart Energy Optimization Agent/i })
+    ).toBeInTheDocument();
+
+    expect(screen.queryByRole('button', { name: /Use demo/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Seeded Hackathon Demo Account/i)).not.toBeInTheDocument();
+  });
+
+  it('excludes the Use demo button and credentials in production builds', async () => {
+    vi.stubEnv('DEV', false);
+    vi.stubEnv('PROD', true);
+    vi.stubEnv('VITE_DEV_DEMO_EMAIL', 'prod-check@example.com');
+    vi.stubEnv('VITE_DEV_DEMO_PASSWORD', 'ProdCheckSecret999!');
+    installMockFetch();
+
+    render(<App />);
+    expect(
+      await screen.findByRole('heading', { name: /Smart Energy Optimization Agent/i })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Use demo/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Seeded Hackathon Demo Account/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/prod-check@example\.com/i)).not.toBeInTheDocument();
+  });
+
+  it('displays distinct airport zone telemetry rows on Live Monitoring', async () => {
+    setStoredToken('valid-token');
+    installMockFetch();
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByRole('heading', { name: /Facility Energy Overview/i });
+
+    await user.click(screen.getByRole('link', { name: 'Live Monitoring' }));
+    expect(await screen.findByText('Main Terminal Concourse')).toBeInTheDocument();
+    expect(screen.getByText('Security Screening Hall')).toBeInTheDocument();
+    expect(screen.getByText('Departure Gates A1-A18')).toBeInTheDocument();
+    expect(screen.getByText('Baggage Claim & Customs')).toBeInTheDocument();
+    expect(screen.getByText('890')).toBeInTheDocument();
+    expect(screen.getByText('520')).toBeInTheDocument();
+    expect(screen.getByText('540')).toBeInTheDocument();
+    expect(screen.getByText('200')).toBeInTheDocument();
+    expect(screen.getByText('52.4%')).toBeInTheDocument();
+    expect(screen.getByText('61.8%')).toBeInTheDocument();
+    expect(screen.getByText('48.2%')).toBeInTheDocument();
+    expect(screen.getByText('37.9%')).toBeInTheDocument();
+    expect(screen.getByText('122.4 kW')).toBeInTheDocument();
   });
 });

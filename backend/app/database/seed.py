@@ -51,25 +51,72 @@ DEFAULT_HOTEL_ZONES = [
 ]
 
 
-def create_default_zones_and_settings(db: Session, building: Building) -> BuildingSettings:
+def _build_zone_specs_from_templates(building: Building) -> List[tuple]:
     zone_templates = (
         DEFAULT_AIRPORT_ZONES if building.building_type == "airport" else DEFAULT_HOTEL_ZONES
     )
     count = max(1, building.num_zones)
-    for idx in range(count):
-        tpl = zone_templates[idx % len(zone_templates)]
+    selected_tpls = [zone_templates[idx % len(zone_templates)] for idx in range(count)]
+    tpl_cap_total = max(1, sum(int(tpl[3]) for tpl in selected_tpls))
+    tpl_area_total = max(1.0, sum(float(tpl[4]) for tpl in selected_tpls))
+    default_temp_min = 21.0
+    default_temp_max = 24.5 if building.building_type == "airport" else 24.0
+    default_vent_min = 35.0 if building.building_type == "airport" else 30.0
+
+    caps = [
+        max(10, int(round(building.capacity * (int(tpl[3]) / tpl_cap_total))))
+        for tpl in selected_tpls
+    ]
+    if building.capacity >= count * 10:
+        caps[0] = max(10, caps[0] + (int(building.capacity) - sum(caps)))
+
+    areas = [
+        round(building.floor_area_sqm * (float(tpl[4]) / tpl_area_total), 1)
+        for tpl in selected_tpls
+    ]
+    if areas:
+        areas[0] = round(max(10.0, areas[0] + (float(building.floor_area_sqm) - sum(areas))), 1)
+
+    temp_min_shift = float(building.comfort_temp_min_c) - default_temp_min
+    temp_max_shift = float(building.comfort_temp_max_c) - default_temp_max
+    vent_shift = float(building.min_ventilation_pct) - default_vent_min
+
+    specs = []
+    for idx, tpl in enumerate(selected_tpls):
         suffix = f"-{idx + 1}" if idx >= len(zone_templates) else ""
+        t_min = round(max(16.0, min(26.0, float(tpl[5]) + temp_min_shift)), 1)
+        t_max = round(max(t_min + 1.0, min(29.0, float(tpl[6]) + temp_max_shift)), 1)
+        v_min = round(max(15.0, min(90.0, float(tpl[7]) + vent_shift)), 1)
+        specs.append(
+            (
+                f"{tpl[0]}{suffix}",
+                f"{tpl[1]}{suffix}",
+                tpl[2],
+                caps[idx],
+                areas[idx],
+                t_min,
+                t_max,
+                v_min,
+            )
+        )
+    return specs
+
+
+def create_default_zones_and_settings(db: Session, building: Building) -> BuildingSettings:
+    for name, zone_code, zone_type, cap, area, t_min, t_max, v_min in _build_zone_specs_from_templates(
+        building
+    ):
         db.add(
             BuildingZone(
                 building_id=building.id,
-                name=f"{tpl[0]}{suffix}",
-                zone_code=f"{tpl[1]}{suffix}",
-                zone_type=tpl[2],
-                capacity=max(10, int(round(building.capacity / count))),
-                floor_area_sqm=round(building.floor_area_sqm / count, 1),
-                target_temp_min_c=building.comfort_temp_min_c,
-                target_temp_max_c=building.comfort_temp_max_c,
-                min_ventilation_pct=building.min_ventilation_pct,
+                name=name,
+                zone_code=zone_code,
+                zone_type=zone_type,
+                capacity=cap,
+                floor_area_sqm=area,
+                target_temp_min_c=t_min,
+                target_temp_max_c=t_max,
+                min_ventilation_pct=v_min,
             )
         )
 
@@ -527,5 +574,26 @@ def seed_database(db: Session) -> None:
             ):
                 b.is_shared_demo = True
                 changed = True
+            # Upgrade legacy uniform-split demo zones idempotently without modifying user-edited zones
+            is_known_demo = (
+                "Skyline International Airport" in b.name
+                or "Grand Meridian Commercial Hotel" in b.name
+            )
+            if is_known_demo and len(b.zones) == 4:
+                distinct_caps = {z.capacity for z in b.zones}
+                distinct_areas = {round(z.floor_area_sqm, 1) for z in b.zones}
+                if len(distinct_caps) == 1 and len(distinct_areas) == 1:
+                    specs = {
+                        spec[1]: spec for spec in _build_zone_specs_from_templates(b)
+                    }
+                    if all(z.zone_code in specs for z in b.zones):
+                        for z in b.zones:
+                            _, _, _, cap, area, t_min, t_max, v_min = specs[z.zone_code]
+                            z.capacity = cap
+                            z.floor_area_sqm = area
+                            z.target_temp_min_c = t_min
+                            z.target_temp_max_c = t_max
+                            z.min_ventilation_pct = v_min
+                        changed = True
         if changed:
             db.commit()

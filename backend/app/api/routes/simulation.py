@@ -36,7 +36,12 @@ def start_simulation(
     current_user: User = Depends(get_current_user),
 ):
     building = authorize_building_access(
-        db, payload.building_id, current_user, require_write=True, request=request
+        db,
+        payload.building_id,
+        current_user,
+        require_write=True,
+        with_zones=True,
+        request=request,
     )
     if not expensive_op_limiter.allow(f"simulation:{current_user.id}"):
         raise HTTPException(
@@ -77,7 +82,12 @@ def stop_simulation(
     current_user: User = Depends(get_current_user),
 ):
     building = authorize_building_access(
-        db, payload.building_id, current_user, require_write=True, request=request
+        db,
+        payload.building_id,
+        current_user,
+        require_write=True,
+        with_zones=True,
+        request=request,
     )
     settings = get_building_settings_or_create(db, building)
     session = get_or_create_simulation_session(db, building, settings)
