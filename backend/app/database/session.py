@@ -1,51 +1,28 @@
-from typing import Generator
+from typing import Generator, Optional
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.core.logging import logger
-
-
-def _configure_sqlite_pragmas(engine: Engine) -> None:
-    @event.listens_for(engine, "connect")
-    def _set_sqlite_pragma(dbapi_connection, _connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.close()
-
-
-def build_engine(database_url: str) -> Engine:
-    if database_url.startswith("sqlite"):
-        engine = create_engine(
-            database_url,
-            connect_args={"check_same_thread": False},
-            pool_pre_ping=True,
-        )
-        _configure_sqlite_pragmas(engine)
-        return engine
-
-    return create_engine(
-        database_url,
-        pool_pre_ping=True,
-        pool_size=5,
-        max_overflow=10,
-    )
+from app.database.engine_factory import build_engine, normalize_database_url
 
 
 def create_engine_with_fallback() -> Engine:
     settings = get_settings()
-    primary_url = settings.DATABASE_URL
+    primary_url = normalize_database_url(settings.DATABASE_URL)
+    primary_engine: Optional[Engine] = None
     try:
-        engine = build_engine(primary_url)
+        primary_engine = build_engine(primary_url)
         if not primary_url.startswith("sqlite"):
-            with engine.connect() as conn:
+            with primary_engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
         logger.info("Database connected: %s", primary_url.split("@")[-1])
-        return engine
+        return primary_engine
     except Exception as exc:
+        if primary_engine is not None:
+            primary_engine.dispose()
         if settings.DB_FALLBACK_TO_SQLITE and not primary_url.startswith("sqlite"):
             logger.warning(
                 "Primary database unavailable (%s); falling back to SQLite at %s",

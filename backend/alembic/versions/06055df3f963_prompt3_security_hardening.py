@@ -46,7 +46,7 @@ def upgrade() -> None:
     op.create_index(op.f('ix_revoked_tokens_id'), 'revoked_tokens', ['id'], unique=False)
     op.create_index(op.f('ix_revoked_tokens_jti'), 'revoked_tokens', ['jti'], unique=True)
     op.create_index(op.f('ix_revoked_tokens_user_id'), 'revoked_tokens', ['user_id'], unique=False)
-    op.add_column('buildings', sa.Column('is_shared_demo', sa.Boolean(), server_default='0', nullable=False))
+    op.add_column('buildings', sa.Column('is_shared_demo', sa.Boolean(), server_default=sa.false(), nullable=False))
     # ### end Alembic commands ###
 
 
