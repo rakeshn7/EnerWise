@@ -59,6 +59,54 @@ export function setStoredRefreshToken(token: string | null): void {
   }
 }
 
+export const SESSION_EXPIRED_EVENT = 'enerwise:session-expired';
+
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function tryRefreshSession(): Promise<boolean> {
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) {
+    return false;
+  }
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (!res.ok) {
+          return false;
+        }
+        const data = (await res.json()) as AuthResponse;
+        if (!data?.access_token) {
+          return false;
+        }
+        setStoredToken(data.access_token);
+        if (data.refresh_token) {
+          setStoredRefreshToken(data.refresh_token);
+        }
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+  return refreshInFlight;
+}
+
+function handleExpiredSession(): void {
+  const hadSession = Boolean(getStoredToken() || getStoredRefreshToken());
+  setStoredToken(null);
+  setStoredRefreshToken(null);
+  if (hadSession && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -67,7 +115,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  canRetryAuth = true
+): Promise<T> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -82,6 +134,19 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options,
     headers,
   });
+
+  const isAuthBypassPath =
+    path.startsWith('/auth/login') ||
+    path.startsWith('/auth/register') ||
+    path.startsWith('/auth/refresh') ||
+    path.startsWith('/auth/logout');
+
+  if (response.status === 401 && !isAuthBypassPath) {
+    if (canRetryAuth && (await tryRefreshSession())) {
+      return request<T>(path, options, false);
+    }
+    handleExpiredSession();
+  }
 
   if (!response.ok) {
     let detail = `Request failed with status ${response.status}`;
@@ -396,7 +461,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  downloadReportFile: async (reportId: number, format: 'csv' | 'pdf') => {
+  downloadReportFile: async (
+    reportId: number,
+    format: 'csv' | 'pdf',
+    canRetryAuth = true
+  ): Promise<Blob> => {
     const token = getStoredToken();
     const res = await fetch(
       `${API_BASE_URL}/reports/${reportId}/download?format=${format}`,
@@ -404,6 +473,12 @@ export const api = {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       }
     );
+    if (res.status === 401) {
+      if (canRetryAuth && (await tryRefreshSession())) {
+        return api.downloadReportFile(reportId, format, false);
+      }
+      handleExpiredSession();
+    }
     if (!res.ok) {
       throw new ApiError(res.status, `Unable to download ${format.toUpperCase()} report.`);
     }
