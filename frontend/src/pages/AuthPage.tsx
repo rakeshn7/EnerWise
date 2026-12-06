@@ -49,13 +49,6 @@ export function AuthPage() {
     }
   };
 
-  const fillDemoAccount = () => {
-    setMode('login');
-    setEmail('facility.manager@enerwise.io');
-    setPassword('EnerWiseDemo2026!');
-    setError(null);
-  };
-
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg-secondary px-4 py-12">
       <div className="w-full max-w-md rounded-md border border-border-subtle bg-bg-main p-7">
@@ -145,7 +138,7 @@ export function AuthPage() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="facility.manager@enerwise.io"
+              placeholder="operator@company.com"
               className="mt-1 w-full rounded-md border border-border-subtle px-3 py-2 text-sm text-text-primary focus:border-accent-primary focus:outline-none"
               required
             />
@@ -182,26 +175,6 @@ export function AuthPage() {
               : 'Create operator account'}
           </button>
         </form>
-
-        <div className="mt-6 rounded-md border border-border-subtle bg-bg-secondary p-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-medium text-text-primary">
-                Seeded Hackathon Demo Account
-              </p>
-              <p className="mt-0.5 text-[11px] text-text-secondary">
-                facility.manager@enerwise.io / EnerWiseDemo2026!
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={fillDemoAccount}
-              className="shrink-0 rounded border border-border-subtle bg-bg-main px-2.5 py-1 text-xs font-medium text-accent-primary hover:bg-[#EEF4FA]"
-            >
-              Use demo
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );
